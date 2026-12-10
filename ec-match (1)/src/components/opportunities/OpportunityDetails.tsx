@@ -53,6 +53,7 @@ export function OpportunityDetails({
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [localSaved, setLocalSaved] = useState(isSaved);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [aggregates, setAggregates] = useState({
     overallRating: opp.overallRating ?? 0,
     reviewCount: opp.reviewCount ?? 0,
@@ -145,10 +146,14 @@ export function OpportunityDetails({
       return;
     }
     if (localSaved || !onSave) return;
+    setSaveError(null);
     setSaving(true);
     try {
       await onSave(opp);
       setLocalSaved(true);
+    } catch (err) {
+      console.error('Error saving opportunity from details:', err);
+      setSaveError('Could not save to dashboard. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -313,7 +318,11 @@ export function OpportunityDetails({
         </div>
 
         {/* Sticky Footer Actions */}
-        <div className="p-5 sm:p-6 border-t border-border bg-muted/30 flex flex-col sm:flex-row gap-3 shrink-0">
+        <div className="p-5 sm:p-6 border-t border-border bg-muted/30 flex flex-col gap-2 shrink-0">
+          {saveError && (
+            <p className="text-xs font-medium text-destructive text-center">{saveError}</p>
+          )}
+          <div className="flex flex-col sm:flex-row gap-3">
           {onSave && (
             <Button
               onClick={handleSaveClick}
@@ -344,6 +353,7 @@ export function OpportunityDetails({
             Apply / Portal
             <ArrowRight className="w-4 h-4" />
           </Button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

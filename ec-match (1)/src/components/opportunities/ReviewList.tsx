@@ -21,9 +21,8 @@ function renderStars(rating: number) {
     stars.push(
       <Star
         key={i}
-        className={`w-3.5 h-3.5 ${
-          rating >= i ? 'fill-yellow-400 text-yellow-400' : 'text-slate-300 dark:text-slate-600'
-        }`}
+        className={`w-3.5 h-3.5 ${rating >= i ? 'fill-yellow-400 text-yellow-400' : 'text-slate-300 dark:text-slate-600'
+          }`}
       />
     );
   }

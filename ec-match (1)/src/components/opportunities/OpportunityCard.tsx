@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Opportunity } from '../../types';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -41,7 +41,14 @@ export default function OpportunityCard({
 }: OpportunityCardProps) {
   const [saving, setSaving] = useState(false);
   const [optimisticSaved, setOptimisticSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+
+  useEffect(() => {
+    if (!isSaved) {
+      setOptimisticSaved(false);
+    }
+  }, [isSaved]);
 
   const opp = useMemo(() => normalizeOpportunity(opportunity), [opportunity]);
   if (!opportunity) return null;
@@ -58,12 +65,14 @@ export default function OpportunityCard({
     }
     if (saved || !onSave) return;
 
+    setSaveError(null);
     setSaving(true);
     try {
       await onSave(opp);
       setOptimisticSaved(true);
     } catch (error) {
       console.error('Error saving opportunity:', error);
+      setSaveError('Failed to save. Check connection.');
     } finally {
       setSaving(false);
     }
@@ -143,37 +152,42 @@ export default function OpportunityCard({
           </CardContent>
         </div>
 
-        <CardFooter className="p-6 pt-3 flex gap-2.5 border-t-0 bg-transparent">
-          <Button
-            onClick={handleSave}
-            disabled={saving || saved}
-            className={`flex-1 rounded-full h-10 text-xs sm:text-sm transition-all ${saved
-              ? 'bg-emerald-600 hover:bg-emerald-600 text-white'
-              : 'bg-foreground text-background hover:bg-foreground/90'
-              }`}
-          >
-            {saving ? (
-              <Loader2 className="w-4 h-4 animate-spin mr-2" />
-            ) : saved ? (
-              <CheckCircle2 className="w-4 h-4 mr-2" />
-            ) : (
-              <BookmarkPlus className="w-4 h-4 mr-2" />
-            )}
-            {saved ? 'Saved' : 'Add to Dashboard'}
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Open official website"
-            disabled={!safeUrl}
-            className="rounded-full w-10 h-10 border-border/60 text-foreground shrink-0"
-            onClick={(e) => {
-              e.stopPropagation();
-              openSafeExternalUrl(opp.url);
-            }}
-          >
-            <ExternalLink className="w-4 h-4" />
-          </Button>
+        <CardFooter className="p-6 pt-3 flex flex-col gap-2 border-t-0 bg-transparent">
+          <div className="w-full flex gap-2.5">
+            <Button
+              onClick={handleSave}
+              disabled={saving || saved}
+              className={`flex-1 rounded-full h-10 text-xs sm:text-sm transition-all ${saved
+                ? 'bg-emerald-600 hover:bg-emerald-600 text-white'
+                : 'bg-foreground text-background hover:bg-foreground/90'
+                }`}
+            >
+              {saving ? (
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+              ) : saved ? (
+                <CheckCircle2 className="w-4 h-4 mr-2" />
+              ) : (
+                <BookmarkPlus className="w-4 h-4 mr-2" />
+              )}
+              {saved ? 'Saved' : 'Add to Dashboard'}
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="Open official website"
+              disabled={!safeUrl}
+              className="rounded-full w-10 h-10 border-border/60 text-foreground shrink-0"
+              onClick={(e) => {
+                e.stopPropagation();
+                openSafeExternalUrl(opp.url);
+              }}
+            >
+              <ExternalLink className="w-4 h-4" />
+            </Button>
+          </div>
+          {saveError && (
+            <p className="text-[11px] font-medium text-destructive w-full text-center">{saveError}</p>
+          )}
         </CardFooter>
       </Card>
 
@@ -183,7 +197,14 @@ export default function OpportunityCard({
             opportunity={opp}
             onClose={() => setShowDetails(false)}
             isSaved={saved}
-            onSave={onSave ? async () => handleSave() : undefined}
+            onSave={
+              onSave
+                ? async (targetOpp) => {
+                    await onSave(targetOpp);
+                    setOptimisticSaved(true);
+                  }
+                : undefined
+            }
             onRequireAuth={onRequireAuth}
           />
         )}

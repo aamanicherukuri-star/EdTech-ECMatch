@@ -22,6 +22,22 @@ function defaultRankingFor(opp: Opportunity): UserRanking {
   return 'Medium';
 }
 
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export function useUserOpportunities(user: User | null) {
   const [opportunities, setOpportunities] = useState<UserOpportunity[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -78,7 +94,7 @@ export function useUserOpportunities(user: User | null) {
       if (savedIds.has(opp.id)) return;
 
       const docId = sanitizeDocId(opp.id);
-      const payload: UserOpportunity = {
+      const payload: UserOpportunity = stripUndefined({
         ...opp,
         status: 'Saved',
         ranking: defaultRankingFor(opp),
@@ -86,7 +102,7 @@ export function useUserOpportunities(user: User | null) {
         hoursLogged: 0,
         impactSummary: '',
         notes: '',
-      };
+      });
 
       await setDoc(doc(db, 'users', user.uid, 'opportunities', docId), payload);
     },
@@ -97,7 +113,7 @@ export function useUserOpportunities(user: User | null) {
     async (oppId: string, patch: Partial<UserOpportunity>) => {
       if (!user) return;
       const docId = sanitizeDocId(oppId);
-      await updateDoc(doc(db, 'users', user.uid, 'opportunities', docId), patch);
+      await updateDoc(doc(db, 'users', user.uid, 'opportunities', docId), stripUndefined(patch));
     },
     [user]
   );
