@@ -70,7 +70,7 @@ export function RatingSummary({ overallRating, reviewCount, ratingBreakdown, ave
             </div>
             <div className="space-y-1">
               {[5, 4, 3, 2, 1].map((star) => {
-                const count = ratingBreakdown[star as keyof RatingBreakdown] ?? 0;
+                const count = ratingBreakdown[String(star) as keyof RatingBreakdown] ?? 0;
                 const percentage = pct(count, reviewCount);
                 return (
                   <div key={star} className="flex items-center gap-3">
@@ -81,7 +81,7 @@ export function RatingSummary({ overallRating, reviewCount, ratingBreakdown, ave
                     <div className="flex-1 bg-slate-200 dark:bg-slate-800 rounded-full h-2 overflow-hidden">
                       <div
                         className="bg-yellow-400 h-full transition-all duration-500"
-                        style={{ width: `${Math.max(percentage, 1)}%` }}
+                        style={{ width: `${count > 0 ? Math.max(percentage, 2) : 0}%` }}
                       ></div>
                     </div>
                     <div className="w-16 text-right text-xs text-muted-foreground">

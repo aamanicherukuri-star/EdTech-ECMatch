@@ -1,17 +1,20 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Opportunity, Review } from '../../types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { 
-  X, 
-  ExternalLink, 
-  Calendar, 
-  MapPin, 
-  DollarSign, 
-  Zap, 
-  CheckCircle2, 
+import {
+  X,
+  ExternalLink,
+  Calendar,
+  MapPin,
+  DollarSign,
+  Globe,
+  CheckCircle2,
   Info,
   ArrowRight,
+  BookmarkPlus,
+  Building2,
+  Sun,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -20,93 +23,138 @@ import { RatingSummary } from './RatingSummary';
 import { ReviewList } from './ReviewList';
 import { ReviewModal } from './ReviewModal';
 import { subscribeReviews, getMyReview } from '../../services/reviewService';
+import {
+  EMPTY_RATING_BREAKDOWN,
+  getSafeExternalUrl,
+  normalizeOpportunity,
+  openSafeExternalUrl,
+} from '../../lib/opportunityUtils';
+import { AdSlot } from '../ads/AdSlot';
 
 interface OpportunityDetailsProps {
-  opportunity: Opportunity;
+  opportunity: Opportunity | Record<string, unknown>;
   onClose: () => void;
+  isSaved?: boolean;
+  onSave?: (opp: Opportunity) => Promise<void>;
+  onRequireAuth?: () => void;
 }
 
-export function OpportunityDetails({ opportunity, onClose }: OpportunityDetailsProps) {
+export function OpportunityDetails({
+  opportunity,
+  onClose,
+  isSaved = false,
+  onSave,
+  onRequireAuth,
+}: OpportunityDetailsProps) {
+  const opp = useMemo(() => normalizeOpportunity(opportunity), [opportunity]);
+
   const [reviews, setReviews] = useState<Review[]>([]);
   const [myReview, setMyReview] = useState<Review | null>(null);
-  const [reviewsLoading, setReviewsLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [localSaved, setLocalSaved] = useState(isSaved);
   const [aggregates, setAggregates] = useState({
-    overallRating: opportunity.overallRating ?? 0,
-    reviewCount: opportunity.reviewCount ?? 0,
-    ratingBreakdown: opportunity.ratingBreakdown ?? { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+    overallRating: opp.overallRating ?? 0,
+    reviewCount: opp.reviewCount ?? 0,
+    ratingBreakdown: opp.ratingBreakdown ?? { ...EMPTY_RATING_BREAKDOWN },
     averages: {
-      overallExperience: opportunity.avgOverallExperience ?? 0,
-      competitivenessPrestige: opportunity.avgCompetitivenessPrestige ?? 0,
-      timeCommitment: opportunity.avgTimeCommitment ?? 0,
-      mentorshipSupport: opportunity.avgMentorshipSupport ?? 0,
-      collegeAppImpact: opportunity.avgCollegeAppImpact ?? 0,
+      overallExperience: opp.avgOverallExperience ?? 0,
+      competitivenessPrestige: opp.avgCompetitivenessPrestige ?? 0,
+      timeCommitment: opp.avgTimeCommitment ?? 0,
+      mentorshipSupport: opp.avgMentorshipSupport ?? 0,
+      collegeAppImpact: opp.avgCollegeAppImpact ?? 0,
     },
   });
 
   useEffect(() => {
-    setAggregates((prev) => ({
-      ...prev,
-      overallRating: opportunity.overallRating ?? prev.overallRating,
-      reviewCount: opportunity.reviewCount ?? prev.reviewCount,
-      ratingBreakdown: opportunity.ratingBreakdown ?? prev.ratingBreakdown,
-      averages: {
-        overallExperience: opportunity.avgOverallExperience ?? prev.averages.overallExperience,
-        competitivenessPrestige: opportunity.avgCompetitivenessPrestige ?? prev.averages.competitivenessPrestige,
-        timeCommitment: opportunity.avgTimeCommitment ?? prev.averages.timeCommitment,
-        mentorshipSupport: opportunity.avgMentorshipSupport ?? prev.averages.mentorshipSupport,
-        collegeAppImpact: opportunity.avgCollegeAppImpact ?? prev.averages.collegeAppImpact,
-      },
-    }));
-  }, [opportunity]);
+    setLocalSaved(isSaved);
+  }, [isSaved]);
 
   useEffect(() => {
-    const unsubscribeParent = onSnapshot(doc(db, 'extracurriculars', opportunity.id), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        setAggregates({
-          overallRating: data.overallRating ?? 0,
-          reviewCount: data.reviewCount ?? 0,
-          ratingBreakdown: data.ratingBreakdown ?? { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
-          averages: {
-            overallExperience: data.avgOverallExperience ?? 0,
-            competitivenessPrestige: data.avgCompetitivenessPrestige ?? 0,
-            timeCommitment: data.avgTimeCommitment ?? 0,
-            mentorshipSupport: data.avgMentorshipSupport ?? 0,
-            collegeAppImpact: data.avgCollegeAppImpact ?? 0,
-          },
-        });
+    setAggregates({
+      overallRating: opp.overallRating ?? 0,
+      reviewCount: opp.reviewCount ?? 0,
+      ratingBreakdown: opp.ratingBreakdown ?? { ...EMPTY_RATING_BREAKDOWN },
+      averages: {
+        overallExperience: opp.avgOverallExperience ?? 0,
+        competitivenessPrestige: opp.avgCompetitivenessPrestige ?? 0,
+        timeCommitment: opp.avgTimeCommitment ?? 0,
+        mentorshipSupport: opp.avgMentorshipSupport ?? 0,
+        collegeAppImpact: opp.avgCollegeAppImpact ?? 0,
+      },
+    });
+  }, [opp]);
+
+  const refreshMyReview = useCallback(async () => {
+    try {
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        const my = await getMyReview(opp.id, currentUser.uid);
+        setMyReview(my);
+      } else {
+        setMyReview(null);
       }
-    });
+    } catch (e) {
+      console.warn('Could not load my review:', e);
+    }
+  }, [opp.id]);
 
-    const unsubscribeReviews = subscribeReviews(opportunity.id, (list) => {
-      setReviews(list);
-      setReviewsLoading(false);
-    });
-
-    const loadMyReview = async () => {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const currentUser = (auth as any).currentUser;
-        if (currentUser) {
-          const my = await getMyReview(opportunity.id, currentUser.uid);
-          setMyReview(my);
+  useEffect(() => {
+    const unsubscribeParent = onSnapshot(
+      doc(db, 'extracurriculars', opp.id),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setAggregates({
+            overallRating: data.overallRating ?? 0,
+            reviewCount: data.reviewCount ?? 0,
+            ratingBreakdown: data.ratingBreakdown ?? { ...EMPTY_RATING_BREAKDOWN },
+            averages: {
+              overallExperience: data.avgOverallExperience ?? 0,
+              competitivenessPrestige: data.avgCompetitivenessPrestige ?? 0,
+              timeCommitment: data.avgTimeCommitment ?? 0,
+              mentorshipSupport: data.avgMentorshipSupport ?? 0,
+              collegeAppImpact: data.avgCollegeAppImpact ?? 0,
+            },
+          });
         }
-      } catch (e) {
-        console.warn('Could not load my review:', e);
-      }
-    };
-    loadMyReview();
+      },
+      (err) => console.warn('Could not subscribe to aggregate ratings:', err)
+    );
+
+    const unsubscribeReviews = subscribeReviews(opp.id, (list) => {
+      setReviews(list);
+    });
+
+    refreshMyReview();
 
     return () => {
       unsubscribeParent();
       unsubscribeReviews();
     };
-  }, [opportunity.id]);
+  }, [opp.id, refreshMyReview]);
 
   const handleReviewSaved = useCallback(() => {
     setModalOpen(false);
-  }, []);
+    refreshMyReview();
+  }, [refreshMyReview]);
+
+  const handleSaveClick = async () => {
+    if (!auth.currentUser) {
+      onRequireAuth?.();
+      return;
+    }
+    if (localSaved || !onSave) return;
+    setSaving(true);
+    try {
+      await onSave(opp);
+      setLocalSaved(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const safeUrl = getSafeExternalUrl(opp.url);
 
   return (
     <motion.div
@@ -117,105 +165,117 @@ export function OpportunityDetails({ opportunity, onClose }: OpportunityDetailsP
       onClick={onClose}
     >
       <motion.div
-        initial={{ scale: 0.9, y: 20 }}
+        initial={{ scale: 0.95, y: 16 }}
         animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.9, y: 20 }}
-        className="bg-card border border-border w-full max-w-3xl max-h-[90vh] overflow-hidden rounded-[40px] shadow-2xl flex flex-col"
-        onClick={e => e.stopPropagation()}
+        exit={{ scale: 0.95, y: 16 }}
+        className="bg-card border border-border w-full max-w-3xl max-h-[90vh] overflow-hidden rounded-[32px] shadow-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="relative h-48 bg-slate-900 dark:bg-slate-800 p-8 flex flex-col justify-end">
-          <Button 
-            variant="ghost" 
-            size="icon" 
+        {/* Header */}
+        <div className="relative bg-slate-900 dark:bg-slate-800 p-6 sm:p-8 flex flex-col justify-end shrink-0">
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={onClose}
-            className="absolute top-4 right-4 text-white/50 hover:text-white hover:bg-white/10 rounded-full"
+            aria-label="Close details"
+            className="absolute top-4 right-4 text-white/70 hover:text-white hover:bg-white/10 rounded-full"
           >
             <X className="w-5 h-5" />
           </Button>
-          <div className="space-y-2">
-            <div className="flex gap-2">
-              <Badge className="bg-white/10 text-white border-none backdrop-blur-md">
-                {opportunity.type}
-              </Badge>
-              <Badge className="bg-white/10 text-white border-none backdrop-blur-md">
-                {opportunity.subject}
-              </Badge>
-            </div>
-            <h2 className="text-3xl font-serif font-medium text-white">{opportunity.title}</h2>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-8 space-y-8">
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-            <div className="p-4 bg-muted rounded-3xl space-y-1">
-              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Format</p>
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <MapPin className="w-4 h-4 text-primary" />
-                {opportunity.format}
-              </div>
-            </div>
-            <div className="p-4 bg-muted rounded-3xl space-y-1">
-              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Cost</p>
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <DollarSign className="w-4 h-4 text-primary" />
-                {opportunity.cost}
-              </div>
-            </div>
-            <div className="p-4 bg-muted rounded-3xl space-y-1">
-              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Effort</p>
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <Zap className="w-4 h-4 text-primary" />
-                {opportunity.effortLevel}
-              </div>
-            </div>
-            <div className="p-4 bg-muted rounded-3xl space-y-1">
-              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Age Group</p>
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <Info className="w-4 h-4 text-primary" />
-                {opportunity.ageGroup}
-              </div>
-            </div>
-            <div className="p-4 bg-muted rounded-3xl space-y-1">
-              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Deadline</p>
-              <div className="flex items-center gap-2 font-medium text-foreground">
-                <Calendar className="w-4 h-4 text-primary" />
-                {opportunity.deadline}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            <h3 className="text-xl font-serif font-medium flex items-center gap-2">
-              <Info className="w-5 h-5 text-primary" />
-              Why this matches you
-            </h3>
-            <p className="text-muted-foreground leading-relaxed italic">
-              "{opportunity.rationale}"
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <h3 className="text-xl font-serif font-medium">Description</h3>
-            <p className="text-muted-foreground leading-relaxed">
-              {opportunity.description || "This opportunity provides a unique platform for growth and development in your field of interest. It is highly regarded for its rigorous curriculum and networking potential."}
-            </p>
-          </div>
-
-          <div className="space-y-4">
-            <h3 className="text-xl font-serif font-medium">Required Materials</h3>
+          <div className="space-y-2 pr-10">
             <div className="flex flex-wrap gap-2">
-              {opportunity.materials.map((m, i) => (
-                <Badge key={i} variant="outline" className="rounded-full px-4 py-1 border-border/50">
-                  <CheckCircle2 className="w-3 h-3 mr-2 text-emerald-500" />
-                  {m}
-                </Badge>
-              ))}
+              <Badge className="bg-white/15 text-white border-none">{opp.type}</Badge>
+              <Badge className="bg-white/15 text-white border-none">{opp.subject}</Badge>
+              {opp.season && <Badge className="bg-amber-400/20 text-amber-200 border-none">{opp.season}</Badge>}
             </div>
+            <h2 className="text-2xl sm:text-3xl font-serif font-medium text-white leading-snug">
+              {opp.title}
+            </h2>
+            {opp.organizationName && (
+              <p className="text-sm text-white/80 flex items-center gap-1.5">
+                <Building2 className="w-4 h-4" />
+                {opp.organizationName}
+                {opp.organizationType ? ` · ${opp.organizationType}` : ''}
+              </p>
+            )}
           </div>
         </div>
 
-          {/* Student reviews (Amazon-style) */}
-          <div className="space-y-6">
+        {/* Scrollable Body (Details + Reviews + Ad) */}
+        <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-8">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+            <div className="p-3.5 bg-muted rounded-2xl space-y-1">
+              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Format</p>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="truncate">{opp.format}</span>
+              </div>
+            </div>
+            <div className="p-3.5 bg-muted rounded-2xl space-y-1">
+              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Cost</p>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <DollarSign className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="truncate">{opp.cost}</span>
+              </div>
+            </div>
+            <div className="p-3.5 bg-muted rounded-2xl space-y-1">
+              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Location</p>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="truncate">{opp.location || 'Remote'}</span>
+              </div>
+            </div>
+            <div className="p-3.5 bg-muted rounded-2xl space-y-1">
+              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Eligibility</p>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <Globe className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="truncate">{opp.international || opp.ageGroup}</span>
+              </div>
+            </div>
+            <div className="p-3.5 bg-muted rounded-2xl space-y-1 col-span-2 sm:col-span-1">
+              <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">Deadline</p>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                {opp.season ? (
+                  <Sun className="w-3.5 h-3.5 text-primary shrink-0" />
+                ) : (
+                  <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
+                )}
+                <span className="truncate">{opp.deadline}</span>
+              </div>
+            </div>
+          </div>
+
+          {opp.rationale && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-serif font-medium flex items-center gap-2">
+                <Info className="w-4 h-4 text-primary" />
+                Overview Highlight
+              </h3>
+              <p className="text-sm text-muted-foreground leading-relaxed italic">"{opp.rationale}"</p>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <h3 className="text-lg font-serif font-medium">Description</h3>
+            <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">{opp.description}</p>
+          </div>
+
+          {opp.materials.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-lg font-serif font-medium">Required Materials</h3>
+              <div className="flex flex-wrap gap-2">
+                {opp.materials.map((m, i) => (
+                  <Badge key={i} variant="outline" className="rounded-full px-4 py-1 border-border/60">
+                    <CheckCircle2 className="w-3 h-3 mr-2 text-emerald-500" />
+                    {m}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Student Reviews Section (inside scrollable container) */}
+          <div className="space-y-6 pt-6 border-t border-border">
             <RatingSummary
               overallRating={aggregates.overallRating}
               reviewCount={aggregates.reviewCount}
@@ -223,37 +283,65 @@ export function OpportunityDetails({ opportunity, onClose }: OpportunityDetailsP
               averages={aggregates.averages}
             />
 
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-xl font-serif font-medium">
                 Student Reviews ({aggregates.reviewCount})
               </h3>
               <ReviewModal
                 open={modalOpen}
-                onClose={() => setModalOpen(false)}
-                opportunityId={opportunity.id}
-                opportunityTitle={opportunity.title}
+                onOpenChange={setModalOpen}
+                opportunityId={opp.id}
+                opportunityTitle={opp.title}
                 existingReview={myReview}
                 onReviewSaved={handleReviewSaved}
+                onRequireAuth={onRequireAuth}
               />
             </div>
 
-            <ReviewList reviews={reviews} viewerUid={(auth as any).currentUser?.uid ?? null} />
+            <ReviewList
+              reviews={reviews}
+              viewerUid={auth.currentUser?.uid ?? null}
+              onEditMyReview={() => setModalOpen(true)}
+            />
           </div>
 
-          <div className="p-8 border-t border-border bg-muted/30 flex flex-col sm:flex-row gap-4">
-          <Button 
-            className="flex-1 rounded-full h-12 bg-slate-900 dark:bg-slate-100 dark:text-slate-900 gap-2"
-            onClick={() => window.open(opportunity.url, '_blank')}
+          <AdSlot
+            slot={import.meta.env.VITE_ADSENSE_SLOT_DETAILS}
+            format="horizontal"
+            className="mt-4"
+          />
+        </div>
+
+        {/* Sticky Footer Actions */}
+        <div className="p-5 sm:p-6 border-t border-border bg-muted/30 flex flex-col sm:flex-row gap-3 shrink-0">
+          {onSave && (
+            <Button
+              onClick={handleSaveClick}
+              disabled={saving || localSaved}
+              className={`rounded-full h-11 px-6 gap-2 ${localSaved
+                ? 'bg-emerald-600 hover:bg-emerald-600 text-white'
+                : 'bg-primary text-primary-foreground hover:bg-primary/90'
+                }`}
+            >
+              {localSaved ? <CheckCircle2 className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
+              {localSaved ? 'Saved to Dashboard' : 'Save to Dashboard'}
+            </Button>
+          )}
+          <Button
+            className="flex-1 rounded-full h-11 bg-slate-900 dark:bg-slate-100 dark:text-slate-900 gap-2"
+            disabled={!safeUrl}
+            onClick={() => openSafeExternalUrl(opp.url)}
           >
-            Learn More about EC
+            Official Website
             <ExternalLink className="w-4 h-4" />
           </Button>
-          <Button 
+          <Button
             variant="outline"
-            className="flex-1 rounded-full h-12 border-slate-200 dark:border-slate-800 gap-2"
-            onClick={() => window.open(opportunity.url, '_blank')}
+            className="flex-1 rounded-full h-11 border-border gap-2"
+            disabled={!safeUrl}
+            onClick={() => openSafeExternalUrl(opp.url)}
           >
-            Go to Registration Portal
+            Apply / Portal
             <ArrowRight className="w-4 h-4" />
           </Button>
         </div>

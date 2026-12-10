@@ -1,57 +1,77 @@
 /**
  * EC Match — Hybrid Standalone Server-Side Scraper
  *
- * Discovers high-school extracurricular opportunities (internships, research
- * programs, competitions, fellowships, volunteer roles) with upcoming
- * 2026/2027 deadlines and upserts them into Firestore under the
- * `extracurriculars` collection.
+ * Uses Capplica's Database CSV as the canonical taxonomy & deduplication
+ * baseline:
+ *   1. Loads Capplica's Database (`../Capplica's Database - capplica-programs-2026-07-24.csv`
+ *      or `src/Database.csv`) to extract allowed subjects/types, few-shot examples,
+ *      and known URLs/titles for deduplication.
+ *   2. With `--import-csv`, imports/syncs all rows from that CSV into Firestore.
+ *   3. Otherwise scrapes public directories + Groq browser search, categorizes
+ *      each result into the Capplica taxonomy, deduplicates against both the CSV
+ *      baseline and existing Firestore records, and upserts only new items.
  *
- * Hybrid approach:
- *   1. Fetch HTML from public, structured program directories
- *      (pathwaystoscience.org, cur.org, devpost.com/hackathons,
- *       volunteermatch.org) via native Node `fetch` + cheerio — no browser,
- *      no CORS issues.
- *   2. Use Groq (`new Groq({})` with GROQ_API_KEY) with
- *      `openai/gpt-oss-120b` + `browser_search` to run rotating search
- *      queries and extract/structure opportunities into JSON.
- *   3. Deduplicate and upsert into Firestore via firebase-admin
- *      (FIREBASE_SERVICE_ACCOUNT env var or serviceAccountKey.json).
- *
- * Run locally:  node scraper.js
- * CI: .github/workflows/scrape.yml runs this every 24 hours.
+ * Usage:
+ *   npm run scrape                        # Scrape web + upsert novel ECs
+ *   npm run scrape:dry                    # Scrape web dry-run (no Firestore writes)
+ *   node scraper.js --import-csv          # Import/sync Capplica CSV to Firestore
+ *   node scraper.js --import-csv --dry-run
+ *   node scraper.js --csv path/to/file.csv
  */
 
 import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
+import fs from 'fs';
+import path from 'path';
+import Papa from 'papaparse';
 import { Groq } from 'groq-sdk';
-import { fetch } from 'undici';
 import * as cheerio from 'cheerio';
-import * as admin from 'firebase-admin';
+import { initializeApp, cert, getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 
 const MODEL = 'openai/gpt-oss-120b';
+const isDryRun = process.argv.includes('--dry-run');
+const isImportCsv = process.argv.includes('--import-csv');
+
+const DEFAULT_SUBJECTS = [
+  'Mixed',
+  'STEM',
+  'Medicine',
+  'Humanities',
+  'Art',
+  'Business',
+  'Engineering',
+  'Computer Science',
+  'Mathematics',
+  'Biology',
+  'Astronomy',
+  'Physics',
+  'Chemistry',
+  'Law',
+  'Leadership',
+  'Logic',
+  'Education',
+];
+
+const DEFAULT_TYPES = ['Program', 'Internship', 'Competition', 'Research', 'Academic'];
 
 const DIRECTORIES = [
   {
     name: 'pathwaystoscience.org',
-    url: 'https://www.pathwaystoscience.org/programs.aspx',
+    url: 'https://www.pathwaystoscience.org/programs.aspx?u=HighSchool',
     focus: 'summer research & STEM programs for high school students',
   },
   {
     name: 'cur.org',
     url: 'https://www.cur.org/',
-    focus: 'undergraduate & high school research opportunities',
+    focus: 'high school & student research opportunities',
   },
   {
     name: 'devpost.com/hackathons',
     url: 'https://devpost.com/hackathons',
     focus: 'high school & student hackathons 2026 2027',
-  },
-  {
-    name: 'volunteermatch.org',
-    url: 'https://www.volunteermatch.org/',
-    focus: 'high school volunteer & internship opportunities',
   },
 ];
 
@@ -69,6 +89,10 @@ const BATCH_SIZE = 450;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function cleanStr(val) {
+  return typeof val === 'string' ? val.trim() : String(val ?? '').trim();
+}
+
 function normalize(text) {
   return String(text ?? '')
     .toLowerCase()
@@ -77,46 +101,187 @@ function normalize(text) {
     .replace(/\s+/g, ' ');
 }
 
+function canonicalUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref'].forEach((p) =>
+      u.searchParams.delete(p)
+    );
+    return u.href.replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return String(rawUrl || '').trim().toLowerCase();
+  }
+}
+
 function slugId(title, url) {
-  const base = normalize(title).slice(0, 40).replace(/\s+$/, '') || 'opportunity';
+  const base = normalize(title).slice(0, 40).replace(/\s+/g, '-').replace(/^-|-$/g, '') || 'opportunity';
   const tail = Buffer.from(url || title).toString('base64url').slice(-6);
   return `${base}-${tail}`.replace(/[^a-z0-9_-]/g, '-');
 }
 
-function emptyBreakdown() {
-  return { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+function normalizeFormat(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.includes('hybrid') || (s.includes('in-person') && s.includes('remote'))) return 'Hybrid';
+  if (s.includes('in-person') || s.includes('in person') || s.includes('campus')) return 'In-person';
+  return 'Online';
 }
 
-function defaultOpportunity() {
+function resolveCsvPath() {
+  const flagIdx = process.argv.indexOf('--csv');
+  if (flagIdx !== -1 && process.argv[flagIdx + 1]) {
+    return path.resolve(process.cwd(), process.argv[flagIdx + 1]);
+  }
+  const rootCapplica = path.resolve(
+    process.cwd(),
+    '..',
+    "Capplica's Database - capplica-programs-2026-07-24.csv"
+  );
+  if (fs.existsSync(rootCapplica)) return rootCapplica;
+
+  const localDatabase = path.resolve(process.cwd(), 'src/Database.csv');
+  if (fs.existsSync(localDatabase)) return localDatabase;
+
+  return null;
+}
+
+function csvRowToOpportunity(row) {
+  const details = cleanStr(row.Details);
+  const name = cleanStr(row.Name);
+  const title = details || name || 'Untitled Opportunity';
+  const organizationName = details && name && details.toLowerCase() !== name.toLowerCase() ? name : '';
+  const format = normalizeFormat(row.Location);
+  const state = cleanStr(row.State);
+  const fullState = cleanStr(row.FullState);
+  const location =
+    fullState && state
+      ? `${fullState} (${state})`
+      : fullState || state || (format === 'Online' ? 'Remote' : format);
+
+  const subject = cleanStr(row.Subject) || 'Mixed';
+  const type = cleanStr(row.Type) || 'Program';
+  const cost = cleanStr(row.Price) || 'Free';
+
   return {
-    id: '',
-    title: '',
-    description: '',
-    type: 'Program',
-    subject: 'STEM',
-    topic: '',
-    format: 'Online',
-    cost: 'Free',
+    id: cleanStr(row.id) || slugId(title, row.URL),
+    title,
+    organizationName,
+    organizationType: cleanStr(row.Organization),
+    description: cleanStr(row.Summary),
+    rationale: `${type} in ${subject}${organizationName ? ` hosted by ${organizationName}` : ''} (${cost}, ${format}).`,
+    isVerified: cleanStr(row.Source) === 'capplica',
+    format,
+    cost,
     effortLevel: 'Medium',
-    deadline: '',
+    deadline: cleanStr(row.Deadline) || 'Rolling / Check Site',
+    season: cleanStr(row.Season),
+    international: cleanStr(row.International),
+    state,
+    fullState,
+    location,
     materials: [],
-    url: '',
-    isVerified: false,
+    url: cleanStr(row.URL),
     prestigeRating: 3,
-    ageGroup: '14-18',
-    location: '',
-    rationale: '',
-    source: 'hybrid-scraper',
-    scrapedAt: new Date().toISOString(),
-    overallRating: 0,
-    reviewCount: 0,
-    ratingBreakdown: emptyBreakdown(),
-    avgOverallExperience: 0,
-    avgCompetitivenessPrestige: 0,
-    avgTimeCommitment: 0,
-    avgMentorshipSupport: 0,
-    avgCollegeAppImpact: 0,
+    subject,
+    topic: subject,
+    type,
+    ageGroup: 'High School (14-18)',
+    source: cleanStr(row.Source) || 'capplica',
   };
+}
+
+function loadCapplicaBaseline(csvPath) {
+  const baseline = {
+    csvPath,
+    records: [],
+    subjects: [...DEFAULT_SUBJECTS],
+    types: [...DEFAULT_TYPES],
+    urls: new Set(),
+    titles: new Set(),
+    examples: [],
+  };
+
+  if (!csvPath || !fs.existsSync(csvPath)) {
+    console.warn('⚠️  No Capplica CSV baseline found; using default taxonomy.');
+    return baseline;
+  }
+
+  const csvText = fs.readFileSync(csvPath, 'utf8');
+  const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true });
+  const subjectSet = new Set();
+  const typeSet = new Set();
+  const seenIds = new Set();
+
+  for (const row of parsed.data) {
+    const opp = csvRowToOpportunity(row);
+    if (!opp.id || !opp.title || !opp.url || seenIds.has(opp.id)) continue;
+    seenIds.add(opp.id);
+    baseline.records.push(opp);
+    subjectSet.add(opp.subject);
+    typeSet.add(opp.type);
+    baseline.urls.add(canonicalUrl(opp.url));
+    baseline.titles.add(normalize(opp.title));
+  }
+
+  if (subjectSet.size > 0) baseline.subjects = Array.from(subjectSet);
+  if (typeSet.size > 0) baseline.types = Array.from(typeSet);
+  baseline.examples = baseline.records.slice(0, 2).map((r) => ({
+    title: r.title,
+    organizationName: r.organizationName,
+    subject: r.subject,
+    type: r.type,
+    cost: r.cost,
+    format: r.format,
+    season: r.season,
+    international: r.international,
+    url: r.url,
+  }));
+
+  console.log(
+    `📚 Loaded Capplica CSV baseline (${path.basename(csvPath)}): ${baseline.records.length} programs, ${baseline.subjects.length} subjects, ${baseline.types.length} types.`
+  );
+  return baseline;
+}
+
+function constrainSubject(raw, allowedSubjects) {
+  const s = String(raw || '').trim();
+  const exact = allowedSubjects.find((item) => item.toLowerCase() === s.toLowerCase());
+  if (exact) return exact;
+  const lower = s.toLowerCase();
+  if (lower.includes('cs') || lower.includes('comp') || lower.includes('coding') || lower.includes('ai')) {
+    return 'Computer Science';
+  }
+  if (lower.includes('med') || lower.includes('health')) return 'Medicine';
+  if (lower.includes('bio')) return 'Biology';
+  if (lower.includes('chem')) return 'Chemistry';
+  if (lower.includes('phys')) return 'Physics';
+  if (lower.includes('math')) return 'Mathematics';
+  if (lower.includes('eng')) return 'Engineering';
+  if (lower.includes('astro') || lower.includes('space')) return 'Astronomy';
+  if (lower.includes('bus') || lower.includes('econ') || lower.includes('fin')) return 'Business';
+  if (lower.includes('art') || lower.includes('design') || lower.includes('music')) return 'Art';
+  if (lower.includes('law') || lower.includes('policy') || lower.includes('gov')) return 'Law';
+  if (lower.includes('lead')) return 'Leadership';
+  if (lower.includes('logic') || lower.includes('debate')) return 'Logic';
+  if (lower.includes('edu') || lower.includes('teach')) return 'Education';
+  if (lower.includes('hum') || lower.includes('hist') || lower.includes('lit') || lower.includes('writ')) {
+    return 'Humanities';
+  }
+  if (lower.includes('stem') || lower.includes('sci')) return 'STEM';
+  return 'Mixed';
+}
+
+function constrainType(raw, allowedTypes) {
+  const s = String(raw || '').trim();
+  const exact = allowedTypes.find((item) => item.toLowerCase() === s.toLowerCase());
+  if (exact) return exact;
+  const lower = s.toLowerCase();
+  if (lower.includes('intern') || lower.includes('apprentice')) return 'Internship';
+  if (lower.includes('compet') || lower.includes('hack') || lower.includes('olymp') || lower.includes('challenge')) {
+    return 'Competition';
+  }
+  if (lower.includes('research') || lower.includes('lab')) return 'Research';
+  if (lower.includes('academ') || lower.includes('course')) return 'Academic';
+  return 'Program';
 }
 
 function isValidOpportunity(o) {
@@ -125,15 +290,14 @@ function isValidOpportunity(o) {
     typeof o.title === 'string' &&
     o.title.trim().length >= 3 &&
     typeof o.url === 'string' &&
-    o.url.trim().length > 0 &&
-    /^https?:\/\//i.test(o.url)
+    /^https?:\/\//i.test(o.url.trim())
   );
 }
 
 function resolveUrl(base, href) {
   try {
     return new URL(href, base).href;
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -156,8 +320,8 @@ async function fetchDirectoryText(directory) {
     const timeout = setTimeout(() => controller.abort(), 20000);
     const res = await fetch(directory.url, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; ECMatch-Scraper/1.0; +https://ecmatch.example)',
-        'Accept': 'text/html,application/xhtml+xml',
+        'User-Agent': 'Mozilla/5.0 (compatible; ECMatch-Scraper/1.0; +https://ecmatch.vercel.app)',
+        Accept: 'text/html,application/xhtml+xml',
       },
       signal: controller.signal,
     });
@@ -215,11 +379,34 @@ function getGroq() {
   return groq;
 }
 
-async function extractWithGroq(contextLabel, contextText) {
+function parseJsonObjectArray(text) {
+  if (!text) return [];
+  const cleaned = text.replace(/```json/g, '').replace(/```/g, '').trim();
+  try {
+    const obj = JSON.parse(cleaned);
+    return Array.isArray(obj?.opportunities) ? obj.opportunities : [];
+  } catch {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        const obj = JSON.parse(match[0]);
+        return Array.isArray(obj?.opportunities) ? obj.opportunities : [];
+      } catch {
+        // ignore parse fallback
+      }
+    }
+    console.warn('⚠️  Could not parse JSON object from Groq output.');
+    return [];
+  }
+}
+
+async function extractWithGroq(contextLabel, contextText, baseline) {
   const prompt = `
-You are a meticulous research assistant. Extract extracurricular opportunities for HIGH SCHOOL students
-from the context below. Each opportunity must have an upcoming 2026 or 2027 application deadline
-(or be open/rolling with no hard deadline) and be genuinely open to high school students.
+Extract extracurricular opportunities for HIGH SCHOOL students from the context below.
+Categorize each opportunity to match our Capplica database taxonomy.
+
+Capplica reference examples:
+${JSON.stringify(baseline.examples, null, 2)}
 
 Context source: ${contextLabel}
 Context text:
@@ -227,31 +414,25 @@ Context text:
 ${contextText}
 """
 
-Instructions:
-- Return ONLY a valid JSON object (no markdown fences, no prose). The object must have a single key
-  "opportunities" whose value is a JSON array.
-- Each array element must match this schema exactly:
-  {
-    "title": string,
-    "description": string,
-    "type": string,
-    "subject": string,
-    "topic": string,
-    "format": "Online" | "In-person" | "Hybrid",
-    "cost": string,
-    "effortLevel": "Low" | "Medium" | "High",
-    "deadline": string,
-    "materials": string[],
-    "url": string,
-    "isVerified": false,
-    "prestigeRating": number,
-    "ageGroup": string,
-    "location": string,
-    "rationale": string
-  }
-- Only include opportunities clearly open to high school students.
-- Deduplicate within this call (no identical titles/URLs).
-- If nothing valid is found, return { "opportunities": [] }.
+Return ONLY a valid JSON object (no markdown fences) with a single key "opportunities" containing an array of objects:
+{
+  "title": string,
+  "organizationName": string,
+  "description": string,
+  "type": ${JSON.stringify(baseline.types)},
+  "subject": ${JSON.stringify(baseline.subjects)},
+  "format": "Online" | "In-person" | "Hybrid",
+  "cost": "Free" | "Paid" | string,
+  "effortLevel": "Low" | "Medium" | "High",
+  "deadline": string,
+  "season": string,
+  "international": "Domestic Students" | "International Students",
+  "materials": string[],
+  "url": string,
+  "location": string,
+  "rationale": string
+}
+If nothing valid is found, return { "opportunities": [] }.
 `;
 
   try {
@@ -269,38 +450,34 @@ Instructions:
   }
 }
 
-async function groqSearchQuery(query) {
-  console.log(`🔍 Groq live search query: "${query}"`);
+async function groqSearchQuery(queryText, baseline) {
+  console.log(`🔍 Groq live search query: "${queryText}"`);
   const prompt = `
-Use browser search to find real extracurricular opportunities for HIGH SCHOOL students with upcoming 2026/2027
-deadlines matching this query: "${query}"
+Use browser search to find real extracurricular opportunities for HIGH SCHOOL students with upcoming 2026/2027 deadlines matching: "${queryText}"
+Categorize each opportunity to match our Capplica database taxonomy.
 
-Target types: internships, research programs, competitions, fellowships, hackathons, volunteer roles.
+Capplica reference examples:
+${JSON.stringify(baseline.examples, null, 2)}
 
-Return ONLY a valid JSON object (no markdown fences, no extra prose). The object must have a single key
-"opportunities" whose value is a JSON array.
-- Each array element must match this schema exactly:
-  {
-    "title": string,
-    "description": string,
-    "type": string,
-    "subject": string,
-    "topic": string,
-    "format": "Online" | "In-person" | "Hybrid",
-    "cost": string,
-    "effortLevel": "Low" | "Medium" | "High",
-    "deadline": string,
-    "materials": string[],
-    "url": string,
-    "isVerified": false,
-    "prestigeRating": number,
-    "ageGroup": string,
-    "location": string,
-    "rationale": string
-  }
-- Only include real opportunities found via search with valid https:// URLs.
-- Only include opportunities clearly open to high school students.
-- Deduplicate within this call. Return { "opportunities": [] } if nothing valid is found.
+Return ONLY a valid JSON object (no markdown fences) with key "opportunities" containing an array:
+{
+  "title": string,
+  "organizationName": string,
+  "description": string,
+  "type": ${JSON.stringify(baseline.types)},
+  "subject": ${JSON.stringify(baseline.subjects)},
+  "format": "Online" | "In-person" | "Hybrid",
+  "cost": "Free" | "Paid" | string,
+  "effortLevel": "Low" | "Medium" | "High",
+  "deadline": string,
+  "season": string,
+  "international": "Domestic Students" | "International Students",
+  "materials": string[],
+  "url": string,
+  "location": string,
+  "rationale": string
+}
+Only include real programs with valid https:// URLs. Return { "opportunities": [] } if nothing valid is found.
 `;
 
   try {
@@ -312,7 +489,9 @@ Return ONLY a valid JSON object (no markdown fences, no extra prose). The object
     });
     const text = completion.choices[0]?.message?.content || '';
     const items = parseJsonObjectArray(text);
-    items.forEach((item) => { item.source = 'groq-search'; });
+    items.forEach((item) => {
+      item.source = 'groq-search';
+    });
     console.log(`   → ${items.length} opportunities extracted.`);
     return items;
   } catch (error) {
@@ -321,112 +500,105 @@ Return ONLY a valid JSON object (no markdown fences, no extra prose). The object
   }
 }
 
-function parseJsonObjectArray(text) {
-  if (!text) return [];
-  const cleaned = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  try {
-    const obj = JSON.parse(cleaned);
-    const arr = obj && obj.opportunities;
-    return Array.isArray(arr) ? arr : [];
-  } catch (e) {
-    const match = cleaned.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        const obj = JSON.parse(match[0]);
-        return Array.isArray(obj?.opportunities) ? obj.opportunities : [];
-      } catch {}
-    }
-    console.warn('⚠️  Could not parse JSON object from Groq output.');
-    return [];
-  }
+function structureOpportunity(raw, fallbackSource, baseline) {
+  const title = String(raw.title || '').trim();
+  const url = String(raw.url || '').trim();
+  const subject = constrainSubject(raw.subject, baseline.subjects);
+  const type = constrainType(raw.type, baseline.types);
+  const format = normalizeFormat(raw.format);
+  const cost = String(raw.cost || 'Free').trim();
+
+  return {
+    id: slugId(title, url),
+    title,
+    organizationName: String(raw.organizationName || '').trim(),
+    organizationType: '',
+    description: String(raw.description || '').trim() || `Explore ${title} (${type} in ${subject}).`,
+    rationale: String(raw.rationale || '').trim() || `${type} in ${subject} (${cost}, ${format}).`,
+    isVerified: false,
+    format,
+    cost,
+    effortLevel: ['Low', 'Medium', 'High'].includes(raw.effortLevel) ? raw.effortLevel : 'Medium',
+    deadline: String(raw.deadline || '').trim() || 'Rolling / Check Site',
+    season: String(raw.season || '').trim(),
+    international: String(raw.international || '').trim(),
+    state: '',
+    fullState: '',
+    location: String(raw.location || '').trim() || (format === 'Online' ? 'Remote' : format),
+    materials: Array.isArray(raw.materials) ? raw.materials.map(String).slice(0, 6) : [],
+    url,
+    prestigeRating: 3,
+    subject,
+    topic: subject,
+    type,
+    ageGroup: 'High School (14-18)',
+    source: raw.source || fallbackSource || 'hybrid-scraper',
+    scrapedAt: new Date().toISOString(),
+  };
 }
 
-function structureOpportunity(raw, fallbackSource) {
-  const o = defaultOpportunity();
-  o.title = String(raw.title || '').trim();
-  o.description = String(raw.description || '').trim();
-  o.type = String(raw.type || 'Program').trim();
-  o.subject = String(raw.subject || 'STEM').trim();
-  o.topic = String(raw.topic || '').trim();
-  o.format = ['Online', 'In-person', 'Hybrid'].includes(raw.format) ? raw.format : 'Online';
-  o.cost = String(raw.cost || 'Free').trim();
-  o.effortLevel = ['Low', 'Medium', 'High'].includes(raw.effortLevel) ? raw.effortLevel : 'Medium';
-  o.deadline = String(raw.deadline || '').trim();
-  o.url = String(raw.url || '').trim();
-  o.isVerified = raw.isVerified === true;
-  o.prestigeRating = Number.isFinite(Number(raw.prestigeRating))
-    ? Math.min(5, Math.max(1, Math.round(Number(raw.prestigeRating))))
-    : 3;
-  o.ageGroup = String(raw.ageGroup || '14-18').trim();
-  o.location = String(raw.location || '').trim() || 'Online';
-  o.rationale = String(raw.rationale || '').trim();
-  o.materials = Array.isArray(raw.materials)
-    ? raw.materials.map(String).slice(0, 6)
-    : [];
-  o.source = raw.source || fallbackSource || 'hybrid-scraper';
-  o.id = slugId(o.title, o.url);
-  return o;
-}
-
-async function gatherAllOpportunities() {
+async function gatherAllOpportunities(baseline) {
   const all = [];
-  const seenTitles = new Set();
-  const seenUrls = new Set();
+  const seenTitles = new Set(baseline.titles);
+  const seenUrls = new Set(baseline.urls);
 
   for (const directory of DIRECTORIES) {
     const { candidates, pageText } = await fetchDirectoryText(directory);
-    if (pageText) {
-      const extracted = await extractWithGroq(`${directory.name} directory page`, pageText);
+    if (pageText && process.env.GROQ_API_KEY) {
+      const extracted = await extractWithGroq(`${directory.name} directory page`, pageText, baseline);
       for (const raw of extracted) {
-        const o = structureOpportunity(raw, directory.name);
+        const o = structureOpportunity(raw, 'hybrid-scraper', baseline);
         if (!isValidOpportunity(o)) continue;
-        if (seenTitles.has(normalize(o.title)) || seenUrls.has(o.url)) continue;
-        seenTitles.add(normalize(o.title));
-        seenUrls.add(o.url);
+        const normUrl = canonicalUrl(o.url);
+        const normTitle = normalize(o.title);
+        if (seenTitles.has(normTitle) || seenUrls.has(normUrl)) continue;
+        seenTitles.add(normTitle);
+        seenUrls.add(normUrl);
         all.push(o);
       }
     }
     for (const cand of candidates) {
-      if (seenTitles.has(normalize(cand.title)) || seenUrls.has(cand.url)) continue;
-      seenTitles.add(normalize(cand.title));
-      seenUrls.add(cand.url);
-      all.push(structureOpportunity({ ...cand, description: cand.snippet }, cand.source));
-    }
-    await sleep(REQUEST_DELAY_MS);
-  }
-
-  for (const query of SEARCH_QUERIES) {
-    const items = await groqSearchQuery(query);
-    for (const raw of items) {
-      const o = structureOpportunity(raw, 'groq-search');
+      const o = structureOpportunity({ ...cand, description: cand.snippet }, 'hybrid-scraper', baseline);
       if (!isValidOpportunity(o)) continue;
-      if (seenTitles.has(normalize(o.title)) || seenUrls.has(o.url)) continue;
-      seenTitles.add(normalize(o.title));
-      seenUrls.add(o.url);
+      const normUrl = canonicalUrl(o.url);
+      const normTitle = normalize(o.title);
+      if (seenTitles.has(normTitle) || seenUrls.has(normUrl)) continue;
+      seenTitles.add(normTitle);
+      seenUrls.add(normUrl);
       all.push(o);
     }
     await sleep(REQUEST_DELAY_MS);
   }
 
-  console.log(`\n🧮 Total unique opportunities gathered: ${all.length}`);
+  if (process.env.GROQ_API_KEY) {
+    for (const queryText of SEARCH_QUERIES) {
+      const items = await groqSearchQuery(queryText, baseline);
+      for (const raw of items) {
+        const o = structureOpportunity(raw, 'groq-search', baseline);
+        if (!isValidOpportunity(o)) continue;
+        const normUrl = canonicalUrl(o.url);
+        const normTitle = normalize(o.title);
+        if (seenTitles.has(normTitle) || seenUrls.has(normUrl)) continue;
+        seenTitles.add(normTitle);
+        seenUrls.add(normUrl);
+        all.push(o);
+      }
+      await sleep(REQUEST_DELAY_MS);
+    }
+  }
+
+  console.log(`\n🧮 Total novel opportunities gathered (excluding Capplica baseline): ${all.length}`);
   return all;
 }
 
-async function initFirestore() {
-  const defaultApp = admin.apps && admin.apps.length > 0 ? admin.apps[0] : null;
-  if (defaultApp) return admin.firestore();
+function initFirestore() {
+  if (getApps().length > 0) return getFirestore();
 
   let serviceAccount;
   const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (serviceAccountJson) {
-    try {
-      serviceAccount = JSON.parse(serviceAccountJson);
-    } catch (e) {
-      throw new Error('FIREBASE_SERVICE_ACCOUNT env var is not valid JSON.');
-    }
+    serviceAccount = JSON.parse(serviceAccountJson);
   } else {
-    const fs = await import('fs');
-    const path = await import('path');
     const keyPath = path.resolve(process.cwd(), 'serviceAccountKey.json');
     if (!fs.existsSync(keyPath)) {
       throw new Error(
@@ -436,30 +608,65 @@ async function initFirestore() {
     serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
   }
 
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
+  initializeApp({
+    credential: cert(serviceAccount),
     projectId: serviceAccount.project_id || serviceAccount.projectId,
   });
-  return admin.firestore();
+  return getFirestore();
 }
 
-async function upsertOpportunities(opportunities) {
-  const db = await initFirestore();
-  const collection = db.collection('extracurriculars');
+async function upsertOpportunities(opportunities, { skipExistingCheck = false } = {}) {
+  const db = initFirestore();
+  const collectionRef = db.collection('extracurriculars');
+
+  const existingSnap = await collectionRef.select('url', 'title', 'reviewCount').get();
+  const existingUrls = new Set();
+  const existingTitles = new Set();
+  const existingWithReviews = new Set();
+
+  existingSnap.forEach((docSnap) => {
+    const u = docSnap.get('url');
+    const t = docSnap.get('title');
+    if (u) existingUrls.add(canonicalUrl(u));
+    if (t) existingTitles.add(normalize(t));
+    if ((docSnap.get('reviewCount') || 0) > 0) existingWithReviews.add(docSnap.id);
+  });
+
+  const toWrite = skipExistingCheck
+    ? opportunities
+    : opportunities.filter(
+        (opp) => !existingUrls.has(canonicalUrl(opp.url)) && !existingTitles.has(normalize(opp.title))
+      );
+
+  console.log(`🔎 Writing ${toWrite.length} of ${opportunities.length} opportunities to Firestore.`);
 
   let committed = 0;
   let batch = db.batch();
   let opsInBatch = 0;
 
-  for (const opp of opportunities) {
-    const ref = collection.doc(opp.id);
-    batch.set(ref, opp, { merge: true });
+  for (const opp of toWrite) {
+    const ref = collectionRef.doc(opp.id);
+    const payload = existingWithReviews.has(opp.id)
+      ? opp
+      : {
+          ...opp,
+          overallRating: 0,
+          reviewCount: 0,
+          ratingBreakdown: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+          avgOverallExperience: 0,
+          avgCompetitivenessPrestige: 0,
+          avgTimeCommitment: 0,
+          avgMentorshipSupport: 0,
+          avgCollegeAppImpact: 0,
+        };
+
+    batch.set(ref, payload, { merge: true });
     opsInBatch++;
 
     if (opsInBatch >= BATCH_SIZE) {
       await batch.commit();
       committed += opsInBatch;
-      console.log(`   💾 Committed ${committed}/${opportunities.length} ...`);
+      console.log(`   💾 Committed ${committed}/${toWrite.length} ...`);
       batch = db.batch();
       opsInBatch = 0;
     }
@@ -475,14 +682,38 @@ async function upsertOpportunities(opportunities) {
 }
 
 async function main() {
-  console.log('🚀 EC Match hybrid scraper starting...\n');
-  if (!process.env.GROQ_API_KEY) {
-    console.warn('⚠️  GROQ_API_KEY is not set — Groq extraction will fail.');
+  console.log(
+    `🚀 EC Match hybrid scraper starting${isImportCsv ? ' (CAPPLICA CSV IMPORT)' : ''}${isDryRun ? ' (DRY RUN)' : ''}...\n`
+  );
+
+  const csvPath = resolveCsvPath();
+  const baseline = loadCapplicaBaseline(csvPath);
+
+  if (isImportCsv) {
+    if (baseline.records.length === 0) {
+      throw new Error('No records found in Capplica CSV to import.');
+    }
+    if (isDryRun) {
+      console.log('🧪 CSV import dry-run sample:', JSON.stringify(baseline.records[0], null, 2));
+      return;
+    }
+    await upsertOpportunities(baseline.records, { skipExistingCheck: true });
+    console.log('\n🎉 Capplica CSV import finished successfully.');
+    return;
   }
 
-  const opportunities = await gatherAllOpportunities();
+  if (!process.env.GROQ_API_KEY) {
+    console.warn('⚠️  GROQ_API_KEY is not set — skipping Groq LLM extraction/search.');
+  }
+
+  const opportunities = await gatherAllOpportunities(baseline);
   if (opportunities.length === 0) {
-    console.log('ℹ️  No opportunities gathered. Nothing to upsert.');
+    console.log('ℹ️  No novel opportunities gathered. Nothing to upsert.');
+    return;
+  }
+
+  if (isDryRun) {
+    console.log('🧪 Dry run sample:', JSON.stringify(opportunities[0], null, 2));
     return;
   }
 

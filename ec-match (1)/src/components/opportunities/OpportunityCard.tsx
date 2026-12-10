@@ -1,60 +1,69 @@
-import { useState } from 'react';
-import { Opportunity, UserOpportunity, UserRanking } from '../../types';
+import { useState, useMemo } from 'react';
+import { Opportunity } from '../../types';
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CheckCircle2, Calendar, MapPin, DollarSign, Zap, ExternalLink, Star, BookmarkPlus, Loader2 } from 'lucide-react';
-import { auth, db } from '../../lib/firebase';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  CheckCircle2,
+  Calendar,
+  MapPin,
+  DollarSign,
+  Globe,
+  ExternalLink,
+  Star,
+  BookmarkPlus,
+  Loader2,
+  Building2,
+} from 'lucide-react';
+import { auth } from '../../lib/firebase';
 import { OpportunityDetails } from './OpportunityDetails';
 import { AnimatePresence } from 'motion/react';
+import {
+  getSafeExternalUrl,
+  normalizeOpportunity,
+  openSafeExternalUrl,
+} from '../../lib/opportunityUtils';
 
 interface OpportunityCardProps {
-  opportunity: any; // Using any to cleanly support your CSV fields
+  opportunity: Opportunity | Record<string, unknown>;
   isFeatured?: boolean;
+  isSaved?: boolean;
+  onSave?: (opp: Opportunity) => Promise<void>;
+  onRequireAuth?: () => void;
 }
 
-export default function OpportunityCard({ opportunity, isFeatured }: OpportunityCardProps) {
+export default function OpportunityCard({
+  opportunity,
+  isFeatured = false,
+  isSaved = false,
+  onSave,
+  onRequireAuth,
+}: OpportunityCardProps) {
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(opportunity ? 'status' in opportunity : false);
+  const [optimisticSaved, setOptimisticSaved] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
+  const opp = useMemo(() => normalizeOpportunity(opportunity), [opportunity]);
   if (!opportunity) return null;
 
-  // Map your exact CSV header fields
-  const title = opportunity.Name || opportunity.title || 'Untitled Opportunity';
-  const description = opportunity.Summary || opportunity.Details || opportunity.description || 'No description available.';
-  const type = opportunity.Type || opportunity.type || 'General';
-  const subject = opportunity.Subject || opportunity.subject || 'General';
-  const deadline = opportunity.Deadline || opportunity.deadline || 'Flexible';
-  const cost = opportunity.Price || opportunity.cost || 'Free';
-  const effortLevel = opportunity.EffortLevel || 'Medium';
-  const location = opportunity.Location || opportunity.State || 'Remote / All Ages';
-  const url = opportunity.URL || opportunity.url;
+  const saved = isSaved || optimisticSaved;
+  const safeUrl = getSafeExternalUrl(opp.url);
 
-  const handleSave = async (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleSave = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     const user = auth.currentUser;
-    if (!user || saved) return;
+    if (!user) {
+      onRequireAuth?.();
+      return;
+    }
+    if (saved || !onSave) return;
 
     setSaving(true);
     try {
-      const userOpp: UserOpportunity = {
-        ...opportunity,
-        id: opportunity.id || Math.random().toString(),
-        title,
-        description,
-        status: 'Saved',
-        ranking: 'Medium',
-        savedAt: new Date().toISOString(),
-        hoursLogged: 0,
-        impactSummary: ''
-      };
-
-      await setDoc(doc(db, 'users', user.uid, 'opportunities', userOpp.id), userOpp);
-      setSaved(true);
+      await onSave(opp);
+      setOptimisticSaved(true);
     } catch (error) {
-      console.error("Error saving opportunity:", error);
+      console.error('Error saving opportunity:', error);
     } finally {
       setSaving(false);
     }
@@ -62,68 +71,86 @@ export default function OpportunityCard({ opportunity, isFeatured }: Opportunity
 
   return (
     <>
-      <Card 
-        className={`group relative overflow-hidden transition-all duration-500 cursor-pointer h-full border-none shadow-sm hover:shadow-md ${
-          isFeatured 
-            ? 'rounded-[40px] border-primary/20 shadow-2xl bg-primary/5' 
-            : 'rounded-[32px] bg-card'
-        }`}
+      <Card
+        className={`group relative overflow-hidden transition-all duration-300 cursor-pointer h-full flex flex-col justify-between border border-border/60 shadow-sm hover:shadow-md hover:border-primary/40 ${isFeatured ? 'rounded-[32px] border-primary/30 shadow-xl bg-primary/5' : 'rounded-[28px] bg-card'
+          }`}
         onClick={() => setShowDetails(true)}
       >
-        <CardHeader className="p-6 pb-0 space-y-4">
-          <div className="flex justify-between items-start">
-            <div className="flex flex-wrap gap-2">
-              {type && (
-                <Badge variant="secondary" className="rounded-full bg-muted text-muted-foreground border-none px-3">
-                  {type}
-                </Badge>
+        <div>
+          <CardHeader className="p-6 pb-3 space-y-3">
+            <div className="flex justify-between items-start gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {opp.type && (
+                  <Badge variant="secondary" className="rounded-full bg-muted text-muted-foreground border-none px-2.5 text-xs">
+                    {opp.type}
+                  </Badge>
+                )}
+                {opp.subject && (
+                  <Badge variant="outline" className="rounded-full text-muted-foreground border-border px-2.5 text-xs">
+                    {opp.subject}
+                  </Badge>
+                )}
+              </div>
+
+              {(opp.reviewCount || 0) > 0 && (
+                <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-semibold shrink-0">
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                  <span>{(opp.overallRating || 0).toFixed(1)}</span>
+                  <span className="text-muted-foreground font-normal">({opp.reviewCount})</span>
+                </div>
               )}
-              {subject && (
-                <Badge variant="outline" className="rounded-full text-muted-foreground border-border px-3">
-                  {subject}
-                </Badge>
+            </div>
+
+            <div className="space-y-1">
+              <h3
+                className={`font-serif font-medium leading-snug group-hover:text-primary transition-colors text-foreground line-clamp-2 ${isFeatured ? 'text-2xl' : 'text-lg'
+                  }`}
+              >
+                {opp.title}
+              </h3>
+              {opp.organizationName && (
+                <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5 truncate">
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{opp.organizationName}</span>
+                </p>
               )}
             </div>
-          </div>
-          <h3 className={`font-serif font-medium leading-tight group-hover:text-primary transition-colors text-foreground ${isFeatured ? 'text-2xl' : 'text-xl'}`}>
-            {title}
-          </h3>
-        </CardHeader>
+          </CardHeader>
 
-        <CardContent className="p-6 space-y-6">
-          <div className="p-4 bg-muted/50 rounded-2xl border border-border/30 italic text-sm text-muted-foreground leading-relaxed line-clamp-3">
-            "{description}"
-          </div>
+          <CardContent className="px-6 py-3 space-y-4">
+            <p className="p-3.5 bg-muted/50 rounded-2xl border border-border/40 text-sm text-muted-foreground leading-relaxed line-clamp-3">
+              {opp.description}
+            </p>
 
-          <div className="grid grid-cols-2 gap-4 text-[11px] font-medium text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-3.5 h-3.5" />
-              {deadline}
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px] font-medium text-muted-foreground">
+              <div className="flex items-center gap-1.5 truncate">
+                <Calendar className="w-3.5 h-3.5 shrink-0 text-primary/70" />
+                <span className="truncate">{opp.season || opp.deadline}</span>
+              </div>
+              <div className="flex items-center gap-1.5 truncate">
+                <DollarSign className="w-3.5 h-3.5 shrink-0 text-primary/70" />
+                <span className="truncate">{opp.cost}</span>
+              </div>
+              <div className="flex items-center gap-1.5 truncate">
+                <MapPin className="w-3.5 h-3.5 shrink-0 text-primary/70" />
+                <span className="truncate">{opp.location || opp.format}</span>
+              </div>
+              <div className="flex items-center gap-1.5 truncate">
+                <Globe className="w-3.5 h-3.5 shrink-0 text-primary/70" />
+                <span className="truncate">{opp.international || opp.format}</span>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <DollarSign className="w-3.5 h-3.5" />
-              {cost}
-            </div>
-            <div className="flex items-center gap-2">
-              <Zap className="w-3.5 h-3.5" />
-              {effortLevel} Effort
-            </div>
-            <div className="flex items-center gap-2">
-              <MapPin className="w-3.5 h-3.5" />
-              {location}
-            </div>
-          </div>
-        </CardContent>
+          </CardContent>
+        </div>
 
-        <CardFooter className="p-6 pt-0 flex gap-3 border-t-0 bg-transparent">
-          <Button 
+        <CardFooter className="p-6 pt-3 flex gap-2.5 border-t-0 bg-transparent">
+          <Button
             onClick={handleSave}
             disabled={saving || saved}
-            className={`flex-1 rounded-full h-11 transition-all ${
-              saved 
-                ? 'bg-emerald-500 hover:bg-emerald-600 text-white' 
-                : 'bg-foreground text-background hover:bg-foreground/90'
-            }`}
+            className={`flex-1 rounded-full h-10 text-xs sm:text-sm transition-all ${saved
+              ? 'bg-emerald-600 hover:bg-emerald-600 text-white'
+              : 'bg-foreground text-background hover:bg-foreground/90'
+              }`}
           >
             {saving ? (
               <Loader2 className="w-4 h-4 animate-spin mr-2" />
@@ -134,13 +161,15 @@ export default function OpportunityCard({ opportunity, isFeatured }: Opportunity
             )}
             {saved ? 'Saved' : 'Add to Dashboard'}
           </Button>
-          <Button 
-            variant="outline" 
-            size="icon" 
-            className="rounded-full w-11 h-11 border-border/50 text-foreground"
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Open official website"
+            disabled={!safeUrl}
+            className="rounded-full w-10 h-10 border-border/60 text-foreground shrink-0"
             onClick={(e) => {
               e.stopPropagation();
-              if (url) window.open(url, '_blank');
+              openSafeExternalUrl(opp.url);
             }}
           >
             <ExternalLink className="w-4 h-4" />
@@ -150,9 +179,12 @@ export default function OpportunityCard({ opportunity, isFeatured }: Opportunity
 
       <AnimatePresence>
         {showDetails && (
-          <OpportunityDetails 
-            opportunity={opportunity} 
-            onClose={() => setShowDetails(false)} 
+          <OpportunityDetails
+            opportunity={opp}
+            onClose={() => setShowDetails(false)}
+            isSaved={saved}
+            onSave={onSave ? async () => handleSave() : undefined}
+            onRequireAuth={onRequireAuth}
           />
         )}
       </AnimatePresence>

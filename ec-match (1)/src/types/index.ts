@@ -1,4 +1,3 @@
-
 export interface AcademicBaseline {
   gpa?: string;
   gradingScale?: string;
@@ -35,37 +34,6 @@ export interface UserProfile {
   onboardingCompleted: boolean;
   createdAt: string;
   themeColor?: string;
-}
-
-export interface Opportunity {
-  id: string;
-  title: string;
-  rationale: string;
-  isVerified: boolean;
-  format: 'Online' | 'In-person' | 'Hybrid';
-  cost: string;
-  effortLevel: 'Low' | 'Medium' | 'High';
-  deadline: string;
-  materials: string[];
-  url: string;
-  description?: string;
-  prestigeRating: number; // 1-5
-  subject: string;
-  topic: string;
-  type: string; // Competition, Workshop, Project based, etc.
-  ageGroup: string;
-  location?: string;
-}
-
-export type PipelineStatus = 'Saved' | 'In Progress' | 'Applied' | 'Completed';
-export type UserRanking = 'Best' | 'Medium' | 'Low';
-
-export interface UserOpportunity extends Opportunity {
-  status: PipelineStatus;
-  ranking: UserRanking;
-  savedAt: string;
-  hoursLogged: number;
-  impactSummary: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -139,21 +107,27 @@ export interface ExtracurricularRatingAggregates {
 export interface Opportunity {
   id: string;
   title: string;
+  organizationName?: string;
+  organizationType?: string;
   rationale: string;
   isVerified: boolean;
   format: 'Online' | 'In-person' | 'Hybrid';
   cost: string;
   effortLevel: 'Low' | 'Medium' | 'High';
   deadline: string;
+  season?: string;
+  international?: string;
+  state?: string;
+  fullState?: string;
+  location?: string;
   materials: string[];
   url: string;
-  description?: string;
+  description: string;
   prestigeRating: number; // 1-5
   subject: string;
   topic: string;
-  type: string; // Competition, Workshop, Project based, etc.
+  type: string; // Program, Internship, Competition, Research, Academic
   ageGroup: string;
-  location?: string;
   source?: string;
   scrapedAt?: string;
   /* Aggregated rating fields maintained by the review system. */
@@ -165,4 +139,16 @@ export interface Opportunity {
   avgTimeCommitment?: number;
   avgMentorshipSupport?: number;
   avgCollegeAppImpact?: number;
+}
+
+export type PipelineStatus = 'Saved' | 'In Progress' | 'Applied' | 'Completed';
+export type UserRanking = 'Best' | 'Medium' | 'Low';
+
+export interface UserOpportunity extends Opportunity {
+  status: PipelineStatus;
+  ranking: UserRanking;
+  savedAt: string;
+  hoursLogged: number;
+  impactSummary: string;
+  notes?: string;
 }

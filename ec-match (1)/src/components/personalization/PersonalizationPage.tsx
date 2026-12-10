@@ -32,6 +32,9 @@ import {
 
 interface PersonalizationPageProps {
   profile?: UserProfile;
+  savedIds?: Set<string>;
+  onSaveOpportunity?: (opp: Opportunity) => Promise<void>;
+  onRequireAuth?: () => void;
 }
 
 interface Message {
@@ -47,7 +50,12 @@ interface ChatSession {
   createdAt: number;
 }
 
-export function PersonalizationPage({ profile }: PersonalizationPageProps) {
+export function PersonalizationPage({
+  profile,
+  savedIds,
+  onSaveOpportunity,
+  onRequireAuth,
+}: PersonalizationPageProps) {
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     try {
       const saved = localStorage.getItem('chat_sessions');
@@ -455,7 +463,13 @@ export function PersonalizationPage({ profile }: PersonalizationPageProps) {
                         </div>
                       </div>
                       <div className="max-w-4xl">
-                        <OpportunityCard opportunity={top1} isFeatured />
+                        <OpportunityCard
+                          opportunity={top1}
+                          isFeatured
+                          isSaved={savedIds?.has(top1.id) ?? false}
+                          onSave={onSaveOpportunity}
+                          onRequireAuth={onRequireAuth}
+                        />
                       </div>
                     </section>
 
@@ -469,7 +483,15 @@ export function PersonalizationPage({ profile }: PersonalizationPageProps) {
                           <h2 className="text-3xl font-serif font-medium text-foreground">Top Recommendations</h2>
                         </div>
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                          {top3.map(opp => <OpportunityCard key={opp.id} opportunity={opp} />)}
+                          {top3.map((opp) => (
+                            <OpportunityCard
+                              key={opp.id}
+                              opportunity={opp}
+                              isSaved={savedIds?.has(opp.id) ?? false}
+                              onSave={onSaveOpportunity}
+                              onRequireAuth={onRequireAuth}
+                            />
+                          ))}
                         </div>
                       </section>
                     )}
@@ -485,7 +507,15 @@ export function PersonalizationPage({ profile }: PersonalizationPageProps) {
                             <h2 className="text-2xl font-serif font-medium text-foreground">Strong Contenders</h2>
                           </div>
                           <div className="space-y-8">
-                            {next5.map(opp => <OpportunityCard key={opp.id} opportunity={opp} />)}
+                            {next5.map((opp) => (
+                              <OpportunityCard
+                                key={opp.id}
+                                opportunity={opp}
+                                isSaved={savedIds?.has(opp.id) ?? false}
+                                onSave={onSaveOpportunity}
+                                onRequireAuth={onRequireAuth}
+                              />
+                            ))}
                           </div>
                         </section>
                       )}
@@ -498,7 +528,15 @@ export function PersonalizationPage({ profile }: PersonalizationPageProps) {
                             <h2 className="text-2xl font-serif font-medium text-foreground">Discovery Pool</h2>
                           </div>
                           <div className="space-y-8">
-                            {next10.map(opp => <OpportunityCard key={opp.id} opportunity={opp} />)}
+                            {next10.map((opp) => (
+                              <OpportunityCard
+                                key={opp.id}
+                                opportunity={opp}
+                                isSaved={savedIds?.has(opp.id) ?? false}
+                                onSave={onSaveOpportunity}
+                                onRequireAuth={onRequireAuth}
+                              />
+                            ))}
                           </div>
                         </section>
                       )}

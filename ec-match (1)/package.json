@@ -8,7 +8,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "seed:firestore": "node scripts/seedFirestore.mjs",
+    "seed:dry": "node scripts/seedFirestore.mjs --dry-run",
+    "export:waitlist": "node scripts/exportWaitlist.mjs",
+    "scrape": "node scraper.js",
+    "scrape:dry": "node scraper.js --dry-run"
   },
   "engines": {
     "node": ">=18.0.0"

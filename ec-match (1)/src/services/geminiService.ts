@@ -1,124 +1,141 @@
-import { UserProfile, Opportunity } from "../types";
+import { Opportunity, UserProfile } from '../types';
+import { loadCatalogWithLiveOverlay } from './opportunityService';
 
-/**
- * Curates extracurricular opportunities.
- * Replaced with a reliable local generator to bypass API key requirements for under-18 developers.
- */
-export async function curateOpportunities(profile: Partial<UserProfile>, customQuery?: string): Promise<Opportunity[]> {
-  // Simulate a realistic network delay so your UI loading spinners still work perfectly
-  await new Promise(resolve => setTimeout(resolve, 800));
+const STOP_WORDS = new Set([
+  'find',
+  'me',
+  'show',
+  'opportunities',
+  'opportunity',
+  'extracurricular',
+  'extracurriculars',
+  'programs',
+  'program',
+  'related',
+  'to',
+  'a',
+  'an',
+  'the',
+  'for',
+  'any',
+  'i',
+  'want',
+  'need',
+  'in',
+  'with',
+  'about',
+  'looking',
+  'high',
+  'school',
+]);
 
-  // A robust pool of mock opportunities that match your required JSON structural properties
-  const mockDatabase: Opportunity[] = [
-    {
-      id: "opp-mock-1",
-      title: "Stanford Institutes of Medicine Summer Research Program (SIMR)",
-      rationale: "This premier research program offers unmatched hands-on laboratory experience. It directly establishes your scientific competency, pairing perfectly with an ambitious STEM profile targeting Top-20 institutions.",
-      isVerified: true,
-      format: "In-person",
-      cost: "Free (Stipend Provided)",
-      effortLevel: "High",
-      deadline: "February 20, 2027",
-      materials: ["Essay", "Transcript", "2 Recommendation Letters"],
-      url: "https://simr.stanford.edu",
-      description: "A hands-on research initiative granting high school students the unique chance to collaborate one-on-one with Stanford faculty, researchers, and post-doctoral scholars on impactful medical research ventures.",
-      subject: "STEM",
-      topic: "Medicine & Biology",
-      type: "Summer Program",
-      ageGroup: "16-18",
-      prestigeRating: 5
-    },
-    {
-      id: "opp-mock-2",
-      title: "Congressional App Challenge",
-      rationale: "Winning or participating heavily in a federally recognized initiative demonstrates deep community engagement and tangible technical skills. This acts as a superb focal point for a Computer Science-centric admissions narrative.",
-      isVerified: true,
-      format: "Online",
-      cost: "Free",
-      effortLevel: "Medium",
-      deadline: "October 24, 2026",
-      materials: ["App Source Code", "Video Demonstration"],
-      url: "https://www.congressionalappchallenge.us",
-      description: "An official nation-wide initiative hosted by members of the U.S. House of Representatives encouraging high school students to learn coding by developing and submitting original applications.",
-      subject: "STEM",
-      topic: "AI & Computer Science",
-      type: "Competition",
-      ageGroup: "13-18",
-      prestigeRating: 4
-    },
-    {
-      id: "opp-mock-3",
-      title: "The New York Times Summer Journalism Institute",
-      rationale: "Exceptional writing and investigative logic are highly sought-after traits in humanities admissions. This prestigious program validates your narrative abilities on a globally respected platform.",
-      isVerified: true,
-      format: "Hybrid",
-      cost: "Scholarship Available",
-      effortLevel: "High",
-      deadline: "March 15, 2027",
-      materials: ["Writing Portfolio", "Personal Statement"],
-      url: "https://www.nytimes.com",
-      description: "An intensive training program where exceptional students learn directly from New York Times reporters and editors, developing advanced reporting, analytical writing, and multimedia skills.",
-      subject: "Social Sciences",
-      topic: "Journalism & Policy",
-      type: "Internship",
-      ageGroup: "15-18",
-      prestigeRating: 5
-    },
-    {
-      id: "opp-mock-4",
-      title: "MIT THINK Scholars Program",
-      rationale: "Unlike standard science fairs, THINK rewards early-stage technical proposals with direct mentoring and funding. This completely solidifies an applicant's potential for high-impact innovation.",
-      isVerified: false,
-      format: "Online",
-      cost: "Free",
-      effortLevel: "High",
-      deadline: "January 1, 2027",
-      materials: ["Project Proposal", "Technical Abstract"],
-      url: "https://think.mit.edu",
-      description: "An educational initiative run by MIT undergraduates that challenges high school students to submit design proposals for innovative engineering or scientific research projects.",
-      subject: "STEM",
-      topic: "Engineering",
-      type: "Competition",
-      ageGroup: "14-18",
-      prestigeRating: 5
-    }
-  ];
-
-  // If a custom search query was typed into your UI filters, filter our local database to match it
-  // If a custom search query was typed into your UI filters
- // If a custom search query was typed into your UI filters
-if (customQuery) {
-  // Break the search query down into individual words (and remove common words like "find", "me", "show")
-  const searchWords = customQuery
+function tokenize(text?: string): string[] {
+  if (!text) return [];
+  return text
     .toLowerCase()
-    .split(/\s+/)
-    .filter(word => !['find', 'me', 'show', 'opportunities', 'opportunity', 'a', 'the', 'for', 'any', 'i', 'want'].includes(word));
-
-  // If they only typed filler words, just return the whole database
-  if (searchWords.length === 0) {
-    return mockDatabase;
-  }
-
-  // Filter the database: An item matches if ANY of the search words are found in its title, topic, or subject
-  const filteredResults = mockDatabase.filter(opp => {
-    const title = opp.title.toLowerCase();
-    const topic = opp.topic.toLowerCase();
-    const subject = opp.subject.toLowerCase();
-
-    return searchWords.some(word => 
-      title.includes(word) || 
-      topic.includes(word) || 
-      subject.includes(word)
-    );
-  });
-
-  // Fallback: If absolutely nothing matches their specific keywords, return everything so the UI doesn't break
-  if (filteredResults.length === 0) {
-    return mockDatabase;
-  }
-
-  return filteredResults;
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
 }
 
-  return mockDatabase;
+function buildRationale(opp: Opportunity, matchedKeywords: string[], profile: Partial<UserProfile>): string {
+  const parts: string[] = [];
+  if (matchedKeywords.length > 0) {
+    parts.push(`Matches your interest in ${matchedKeywords.slice(0, 3).join(', ')}`);
+  } else if (profile.academicBaseline?.subjectInterests?.length) {
+    parts.push(`Aligned with your academic interests in ${profile.academicBaseline.subjectInterests.slice(0, 2).join(' & ')}`);
+  } else {
+    parts.push(`Strong ${opp.type.toLowerCase()} option in ${opp.subject}`);
+  }
+
+  const meta: string[] = [];
+  if (opp.organizationName) meta.push(`hosted by ${opp.organizationName}`);
+  meta.push(opp.cost);
+  meta.push(opp.format);
+  if (opp.season) meta.push(opp.season);
+
+  return `${parts.join(' ')} (${meta.join(' · ')}).`;
+}
+
+/**
+ * Matches and ranks opportunities from the real 1,142+ EC catalog using the
+ * user's query and academic/holistic profile.
+ */
+export async function curateOpportunities(
+  profile: Partial<UserProfile>,
+  customQuery?: string
+): Promise<Opportunity[]> {
+  const catalog = await loadCatalogWithLiveOverlay();
+
+  const queryTokens = tokenize(customQuery);
+  const interestTokens = tokenize(profile.academicBaseline?.subjectInterests?.join(' '));
+  const goalTokens = tokenize(profile.activePortfolio?.careerGoals);
+  const backgroundTokens = tokenize(profile.holisticIdentity?.background);
+
+  const scored = catalog.map((opp) => {
+    const titleLower = opp.title.toLowerCase();
+    const subjectLower = opp.subject.toLowerCase();
+    const typeLower = opp.type.toLowerCase();
+    const orgLower = (opp.organizationName || '').toLowerCase();
+    const descLower = opp.description.toLowerCase();
+    const costLower = opp.cost.toLowerCase();
+    const formatLower = opp.format.toLowerCase();
+    const seasonLower = (opp.season || '').toLowerCase();
+
+    let score = 0;
+    const matchedKeywords: string[] = [];
+
+    for (const token of queryTokens) {
+      let matched = false;
+      if (titleLower.includes(token)) {
+        score += 12;
+        matched = true;
+      }
+      if (subjectLower.includes(token)) {
+        score += 10;
+        matched = true;
+      }
+      if (typeLower.includes(token)) {
+        score += 8;
+        matched = true;
+      }
+      if (orgLower.includes(token)) {
+        score += 6;
+        matched = true;
+      }
+      if (costLower.includes(token) || formatLower.includes(token) || seasonLower.includes(token)) {
+        score += 5;
+        matched = true;
+      }
+      if (descLower.includes(token)) {
+        score += 4;
+        matched = true;
+      }
+      if (matched) matchedKeywords.push(token);
+    }
+
+    for (const token of interestTokens) {
+      if (subjectLower.includes(token) || titleLower.includes(token)) score += 5;
+      else if (descLower.includes(token)) score += 2;
+    }
+
+    for (const token of [...goalTokens, ...backgroundTokens]) {
+      if (titleLower.includes(token) || subjectLower.includes(token)) score += 3;
+      else if (descLower.includes(token)) score += 1;
+    }
+
+    if (opp.cost.toLowerCase() === 'free') score += 1.5;
+    if ((opp.reviewCount || 0) > 0) score += (opp.overallRating || 0) * 0.8;
+
+    return { opp, score, matchedKeywords };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const positiveMatches = scored.filter((item) => item.score > (queryTokens.length > 0 ? 3 : 0));
+  const topSlice = (positiveMatches.length >= 6 ? positiveMatches : scored).slice(0, 19);
+
+  return topSlice.map(({ opp, matchedKeywords }) => ({
+    ...opp,
+    rationale: buildRationale(opp, matchedKeywords, profile),
+  }));
 }

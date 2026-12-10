@@ -1,15 +1,14 @@
 import {
   doc,
   runTransaction,
-  setDoc,
-  deleteDoc,
-  updateDoc,
+  getDoc,
   collection,
   query,
-  where,
   orderBy,
   getDocs,
   onSnapshot,
+  serverTimestamp,
+  Timestamp,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
@@ -39,23 +38,47 @@ export interface ReviewInput {
   yearParticipated: string;
 }
 
-function nowIso() {
-  return new Date().toISOString();
-}
-
 function capitalize(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+function toIsoDate(value: unknown): string {
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (value && typeof (value as { toDate?: () => Date }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof value === 'string' && value) {
+    return value;
+  }
+  return new Date().toISOString();
+}
+
+function mapReviewDoc(id: string, data: Record<string, unknown>): Review {
+  return {
+    id,
+    userId: String(data.userId || id),
+    userName: String(data.userName || 'Student'),
+    userEmail: data.userEmail ? String(data.userEmail) : undefined,
+    rating: Number(data.rating) || 0,
+    metrics: (data.metrics as ReviewMetrics) ?? {
+      overallExperience: 3,
+      competitivenessPrestige: 3,
+      timeCommitment: 3,
+      mentorshipSupport: 3,
+      collegeAppImpact: 3,
+    },
+    title: String(data.title || ''),
+    body: String(data.body || ''),
+    yearParticipated: String(data.yearParticipated || ''),
+    createdAt: toIsoDate(data.createdAt),
+    updatedAt: toIsoDate(data.updatedAt),
+  };
+}
+
 /**
- * Recompute aggregated rating fields incrementally.
- *
- * `current` = existing aggregates on the parent ec doc (or null if none).
- * `oldReview` = the review being replaced/removed (null on create).
- * `newReview` = the review being added/updated (null on delete).
- *
- * All math uses only the stored averages + counts, so it can run inside a
- * Firestore transaction using only document reads/writes (transactions cannot
- * run queries).
+ * Recompute aggregated rating fields incrementally inside a Firestore transaction.
  */
 export function computeAggregates(
   current: Partial<ExtracurricularRatingAggregates> | null,
@@ -72,15 +95,15 @@ export function computeAggregates(
     return (current?.[key] as number | undefined) ?? 0;
   };
 
-  // Remove the old review (update or delete).
   if (oldReview) {
-    breakdown[String(oldReview.rating) as keyof RatingBreakdown] -= 1;
+    const oldStar = String(Math.min(5, Math.max(1, Math.round(oldReview.rating)))) as keyof RatingBreakdown;
+    breakdown[oldStar] -= 1;
     count -= 1;
   }
 
-  // Add the new review (create or update).
   if (newReview) {
-    breakdown[String(newReview.rating) as keyof RatingBreakdown] += 1;
+    const newStar = String(Math.min(5, Math.max(1, Math.round(newReview.rating)))) as keyof RatingBreakdown;
+    breakdown[newStar] += 1;
     count += 1;
   }
 
@@ -127,7 +150,6 @@ export function computeAggregates(
 /**
  * Create or update the current user's review for an extracurricular inside a
  * Firestore transaction, then recompute the parent's aggregated ratings.
- * Each authenticated user can have exactly one review (doc id == userId).
  */
 export async function submitReview(
   ecId: string,
@@ -135,6 +157,9 @@ export async function submitReview(
   input: ReviewInput
 ): Promise<void> {
   if (!user.uid) throw new Error('Authenticated user required.');
+
+  const trimmedTitle = input.title.trim();
+  if (!trimmedTitle) throw new Error('Review title is required.');
 
   const parentRef = ecRef(ecId);
   const reviewDocRef = reviewRef(ecId, user.uid);
@@ -146,27 +171,50 @@ export async function submitReview(
       : null;
 
     const oldSnap = await tx.get(reviewDocRef);
-    const oldReview: Review | null = oldSnap.exists() ? (oldSnap.data() as Review) : null;
+    const oldRaw = oldSnap.exists() ? oldSnap.data() : null;
+    const oldReview: Review | null = oldRaw ? mapReviewDoc(oldSnap.id, oldRaw) : null;
 
-    const now = nowIso();
-    const newReview: Review = {
+    const nowIso = new Date().toISOString();
+    const clampedRating = Math.min(5, Math.max(1, Math.round(input.rating)));
+
+    const computedReview: Review = {
       id: user.uid,
       userId: user.uid,
-      userName: user.displayName || user.email || 'Student',
-      userEmail: user.email ?? undefined,
-      rating: Math.min(5, Math.max(1, Math.round(input.rating))),
+      userName: user.displayName || user.email?.split('@')[0] || 'Student',
+      rating: clampedRating,
       metrics: input.metrics,
-      title: input.title.trim(),
-      body: input.body.trim(),
-      yearParticipated: input.yearParticipated.trim(),
-      createdAt: oldReview?.createdAt ?? now,
-      updatedAt: now,
+      title: trimmedTitle.slice(0, 100),
+      body: input.body.trim().slice(0, 2000),
+      yearParticipated: (input.yearParticipated.trim() || new Date().getFullYear().toString()).slice(0, 20),
+      createdAt: oldReview?.createdAt ?? nowIso,
+      updatedAt: nowIso,
     };
 
-    const aggregates = computeAggregates(current, oldReview, newReview);
+    const aggregates = computeAggregates(current, oldReview, computedReview);
 
-    tx.set(reviewDocRef, newReview);
-    tx.update(parentRef, { ...aggregates, updatedAt: now });
+    const existingCreatedAt =
+      oldRaw?.createdAt instanceof Timestamp ? oldRaw.createdAt : serverTimestamp();
+
+    const firestoreReviewPayload = {
+      id: user.uid,
+      userId: user.uid,
+      userName: computedReview.userName,
+      rating: computedReview.rating,
+      metrics: computedReview.metrics,
+      title: computedReview.title,
+      body: computedReview.body,
+      yearParticipated: computedReview.yearParticipated,
+      createdAt: existingCreatedAt,
+      updatedAt: serverTimestamp(),
+    };
+
+    tx.set(reviewDocRef, firestoreReviewPayload);
+
+    if (parentSnap.exists()) {
+      tx.update(parentRef, { ...aggregates, updatedAt: serverTimestamp() });
+    } else {
+      tx.set(parentRef, { id: ecId, ...aggregates, updatedAt: serverTimestamp() });
+    }
   });
 }
 
@@ -187,14 +235,15 @@ export async function deleteReview(ecId: string, userId: string): Promise<void> 
       : null;
 
     const oldSnap = await tx.get(reviewDocRef);
-    const oldReview: Review | null = oldSnap.exists() ? (oldSnap.data() as Review) : null;
-    if (!oldReview) throw new Error('No review to delete.');
+    if (!oldSnap.exists()) throw new Error('No review to delete.');
+    const oldReview = mapReviewDoc(oldSnap.id, oldSnap.data());
 
-    const now = nowIso();
     const aggregates = computeAggregates(current, oldReview, null);
 
     tx.delete(reviewDocRef);
-    tx.update(parentRef, { ...aggregates, updatedAt: now });
+    if (parentSnap.exists()) {
+      tx.update(parentRef, { ...aggregates, updatedAt: serverTimestamp() });
+    }
   });
 }
 
@@ -205,27 +254,34 @@ export async function getReviews(ecId: string): Promise<Review[]> {
     orderBy('createdAt', 'desc')
   );
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Review) }) as Review);
+  return snap.docs.map((d) => mapReviewDoc(d.id, d.data()));
 }
 
 /** Subscribe to real-time reviews for an extracurricular. */
-export function subscribeReviews(ecId: string, callback: (reviews: Review[]) => void) {
+export function subscribeReviews(
+  ecId: string,
+  callback: (reviews: Review[]) => void,
+  onError?: (error: Error) => void
+) {
   const q = query(
     collection(db, EC_COLLECTION, ecId, REVIEWS_SUBCOLLECTION),
     orderBy('createdAt', 'desc')
   );
-  return onSnapshot(q, (snap) => {
-    callback(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Review) }) as Review));
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => mapReviewDoc(d.id, d.data())));
+    },
+    (err) => {
+      console.warn('Review subscription error:', err);
+      onError?.(err);
+    }
+  );
 }
 
 /** Get the current user's existing review for an extracurricular, if any. */
 export async function getMyReview(ecId: string, userId: string): Promise<Review | null> {
-  const snap = await getDocs(
-    query(collection(db, EC_COLLECTION, ecId, REVIEWS_SUBCOLLECTION), where('userId', '==', userId))
-  );
-  if (snap.empty) return null;
-  const d = snap.docs[0];
-  return { id: d.id, ...(d.data() as Review) } as Review;
+  const snap = await getDoc(reviewRef(ecId, userId));
+  if (!snap.exists()) return null;
+  return mapReviewDoc(snap.id, snap.data());
 }
-
