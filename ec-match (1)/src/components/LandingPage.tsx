@@ -6,6 +6,7 @@ import { AdSlot } from './ads/AdSlot';
 import { WALL_OF_LOVE_REVIEWS } from '../data/wallOfLoveReviews';
 
 type Props = {
+  isSignedIn?: boolean;
   onBrowseOpportunities?: () => void;
   onStartTrial?: () => void;
   onSignIn?: () => void;
@@ -24,27 +25,33 @@ type PricingPlan = {
 
 const pricingPlans: PricingPlan[] = [
   {
-    title: 'Explorer',
+    title: '100% Free',
     price: '$0',
     suffix: '/mo',
-    features: ['Browse 1,142+ Verified ECs', 'Read & Write Student Reviews', 'Application Progress Board'],
-    buttonLabel: 'Browse Free',
-  },
-  {
-    title: 'Pro Advisor',
-    price: '$0',
-    suffix: ' Launch Beta',
-    features: ['Everything in Explorer', 'AI Personalized Matching', 'Portfolio TXT Export'],
-    buttonLabel: 'Get Started Free',
+    features: [
+      'Browse all 1,142+ verified extracurriculars',
+      'Full search, filters & AI Advisor matching',
+      'Read & write individual student reviews',
+      'Application Progress Dashboard & portfolio export',
+      'Supported by light, non-intrusive ads',
+    ],
+    buttonLabel: 'Start Exploring Free',
     featured: true,
-    badge: 'Free Beta',
+    badge: 'Everything Included',
   },
   {
-    title: 'School Cohort',
-    price: 'Custom',
-    suffix: '',
-    features: ['Counselor Dashboard', 'Student Cohort Tracking', 'Priority Opportunity Updates'],
-    buttonLabel: 'Join Waitlist',
+    title: 'Ad-Free Supporter',
+    price: '$5',
+    suffix: '/mo',
+    features: [
+      '100% ad-free browsing experience (the only difference)',
+      'Exact same features as the free plan — nothing locked',
+      'Helps keep EC Match free & accessible for every student',
+      'Completely optional — never an obligation, cancel anytime',
+    ],
+    buttonLabel: 'Support Ad-Free',
+    featured: false,
+    badge: 'Optional Donation',
   },
 ];
 
@@ -62,7 +69,7 @@ const faqItems = [
   {
     question: 'Is EC Match free to use?',
     answer:
-      'Yes! Browsing all 1,142+ extracurriculars, reading and writing student reviews, and tracking your application progress on the dashboard are completely free.',
+      'Yes—EC Match is 100% free with every feature unlocked so the platform stays accessible to every student. There is an optional $5/month donation to remove ads, which is the only difference and is never an obligation.',
   },
   {
     question: 'Can I use EC Match on mobile?',
@@ -81,6 +88,7 @@ function getLaunchTimestamp(): number {
 }
 
 export default function LandingPage({
+  isSignedIn = false,
   onBrowseOpportunities,
   onStartTrial,
   onSignIn,
@@ -315,10 +323,10 @@ export default function LandingPage({
             </button>
             <button
               type="button"
-              onClick={handleSignInClick}
+              onClick={isSignedIn ? () => onStartTrial?.() : handleSignInClick}
               className="rounded-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-8 h-14 text-sm font-bold uppercase tracking-wider w-full sm:w-auto shadow-sm transition transform hover:scale-105 active:scale-95"
             >
-              Sign In with Google
+              {isSignedIn ? 'Go to Dashboard' : 'Sign In with Google'}
             </button>
           </div>
 
@@ -398,20 +406,24 @@ export default function LandingPage({
       </div>
 
       {/* Pricing / Plans Section */}
-      <section id="pricing" className="relative z-10 w-full max-w-6xl mx-auto px-4 py-20 border-t border-slate-200/60">
-        <div className="text-center mb-12">
+      <section id="pricing" className="relative z-10 w-full max-w-5xl mx-auto px-4 py-20 border-t border-slate-200/60">
+        <div className="text-center mb-10">
           <span className="text-amber-600 font-bold tracking-widest uppercase text-xs mb-2 block">
-            Plans
+            100% Free Access
           </span>
           <h2 className="text-3xl md:text-4xl font-serif font-medium text-primary mb-3">
-            Built for Every Student
+            Accessible to Every Student
           </h2>
-          <p className="text-slate-600 max-w-xl mx-auto">
-            Free open access to our extracurricular directory and student reviews.
+          <p className="text-slate-600 max-w-2xl mx-auto leading-relaxed">
+            Our mission is to make extracurricular discovery completely free for everyone—no paywalls and no locked features. You can optionally donate <strong>$5/month</strong> simply to remove ads, with zero obligation.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="mb-10 max-w-3xl mx-auto rounded-2xl border border-amber-200/80 bg-amber-50/70 px-6 py-4 text-center text-sm text-amber-950 font-medium">
+          Every feature on EC Match is included for free. Donating for an ad-free experience is 100% optional and never required.
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto">
           {pricingPlans.map((plan) => (
             <div
               key={plan.title}
@@ -423,7 +435,13 @@ export default function LandingPage({
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-xl font-serif font-semibold text-primary">{plan.title}</h3>
                   {plan.badge && (
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${
+                        plan.featured
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
                       {plan.badge}
                     </span>
                   )}
@@ -434,16 +452,20 @@ export default function LandingPage({
                 </div>
                 <ul className="space-y-3 text-sm text-slate-600 mb-8">
                   {plan.features.map((f) => (
-                    <li key={f} className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-                      {f}
+                    <li key={f} className="flex items-start gap-2.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary mt-2 shrink-0" />
+                      <span>{f}</span>
                     </li>
                   ))}
                 </ul>
               </div>
               <button
                 type="button"
-                onClick={plan.title === 'School Cohort' ? () => document.getElementById('waitlist-section')?.scrollIntoView({ behavior: 'smooth' }) : handleBrowse}
+                onClick={
+                  plan.featured
+                    ? handleBrowse
+                    : () => document.getElementById('waitlist-section')?.scrollIntoView({ behavior: 'smooth' })
+                }
                 className={`w-full h-11 rounded-full text-xs font-bold uppercase tracking-wider transition ${
                   plan.featured
                     ? 'bg-primary text-white hover:bg-primary/90'

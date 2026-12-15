@@ -144,15 +144,11 @@ export default function App() {
 
             if (requestedView) {
               navigateTo(requestedView);
-            } else if (currentViewRef.current === 'landing') {
-              navigateTo(profileData.onboardingCompleted ? 'feed' : 'onboarding');
             }
           } else {
             setOnboardingCompleted(false);
             if (requestedView) {
               navigateTo(requestedView);
-            } else if (currentViewRef.current === 'landing') {
-              navigateTo('onboarding');
             }
           }
         } catch (error) {
@@ -188,6 +184,10 @@ export default function App() {
   }, []);
 
   const handleSignIn = async (targetAfterLogin?: View) => {
+    if (user) {
+      navigateTo(targetAfterLogin || (onboardingCompleted ? 'feed' : 'onboarding'));
+      return;
+    }
     if (targetAfterLogin) {
       pendingTargetViewRef.current = targetAfterLogin;
     }
@@ -270,6 +270,7 @@ export default function App() {
   if (currentView === 'landing') {
     return (
       <LandingPage
+        isSignedIn={Boolean(user)}
         onBrowseOpportunities={() => navigateTo('feed')}
         onStartTrial={() => handleSignIn('dashboard')}
         onSignIn={() => handleSignIn('feed')}
@@ -297,7 +298,7 @@ export default function App() {
             <button
               type="button"
               className="flex items-center gap-2 cursor-pointer"
-              onClick={() => navigateTo(user ? 'feed' : 'landing')}
+              onClick={() => navigateTo('landing')}
             >
               <GraduationCap className="w-6 h-6 text-primary" />
               <span className="text-xl font-serif font-medium">EC Match</span>
