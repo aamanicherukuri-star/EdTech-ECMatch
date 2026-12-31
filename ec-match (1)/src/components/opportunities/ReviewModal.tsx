@@ -85,6 +85,7 @@ export function ReviewModal({
   const user = auth.currentUser;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -98,6 +99,7 @@ export function ReviewModal({
   useEffect(() => {
     if (open) {
       setErrorMsg(null);
+      setConfirmingDelete(false);
       setForm({
         rating: existingReview?.rating ?? 4,
         metrics: { ...INITIAL_METRICS, ...existingReview?.metrics },
@@ -148,11 +150,11 @@ export function ReviewModal({
 
   const handleDelete = async () => {
     if (!user || !existingReview) return;
-    if (!window.confirm('Delete your review? This cannot be undone.')) return;
     setErrorMsg(null);
     setDeleting(true);
     try {
       await deleteReview(opportunityId, user.uid);
+      setConfirmingDelete(false);
       onReviewSaved();
       onOpenChange(false);
     } catch (err) {
@@ -182,7 +184,7 @@ export function ReviewModal({
         {existingReview && existingReview.userId === user.uid ? 'Edit Your Review' : 'Write a Review'}
       </DialogTrigger>
 
-      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto p-6">
+      <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto p-6 z-[130]">
         <DialogHeader className="pr-8">
           <DialogTitle>
             {existingReview && existingReview.userId === user.uid ? 'Edit Your Review' : 'Share Your Review'}
@@ -218,8 +220,9 @@ export function ReviewModal({
           </div>
 
           <div className="space-y-2">
-            <Label className="text-sm font-medium">Review headline *</Label>
+            <Label htmlFor="review-title" className="text-sm font-medium">Review headline *</Label>
             <Input
+              id="review-title"
               required
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -229,8 +232,9 @@ export function ReviewModal({
           </div>
 
           <div className="space-y-2">
-            <Label className="text-sm font-medium">Your written testimonial</Label>
+            <Label htmlFor="review-body" className="text-sm font-medium">Your written testimonial</Label>
             <Textarea
+              id="review-body"
               value={form.body}
               onChange={(e) => setForm({ ...form, body: e.target.value })}
               placeholder="Share what you learned, application tips, and whether you recommend it..."
@@ -240,8 +244,9 @@ export function ReviewModal({
           </div>
 
           <div className="space-y-2">
-            <Label className="text-sm font-medium">Year participated *</Label>
+            <Label htmlFor="review-year" className="text-sm font-medium">Year participated *</Label>
             <Input
+              id="review-year"
               required
               value={form.yearParticipated}
               onChange={(e) => setForm({ ...form, yearParticipated: e.target.value })}
@@ -256,21 +261,40 @@ export function ReviewModal({
 
           <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-4 border-t border-border">
             {existingReview && existingReview.userId === user.uid ? (
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={handleDelete}
-                disabled={deleting || isSubmitting}
-                className="w-full sm:w-auto flex items-center gap-1.5"
-              >
-                {deleting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <Trash2 className="w-4 h-4" /> Delete review
-                  </>
-                )}
-              </Button>
+              confirmingDelete ? (
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleDelete}
+                    disabled={deleting || isSubmitting}
+                    className="flex-1 sm:flex-initial"
+                  >
+                    {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Confirm delete'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={deleting}
+                    className="flex-1 sm:flex-initial"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => setConfirmingDelete(true)}
+                  disabled={deleting || isSubmitting}
+                  className="w-full sm:w-auto flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-4 h-4" /> Delete review
+                </Button>
+              )
             ) : (
               <div />
             )}

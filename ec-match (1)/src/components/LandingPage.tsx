@@ -172,20 +172,34 @@ export default function LandingPage({
     return () => clearInterval(timerInterval);
   }, []);
 
-  // Scroll fade-in animations
+  // Scroll fade-in animations (ensure already-in-view or reduced-motion elements are never hidden)
   useEffect(() => {
+    const els = Array.from(document.querySelectorAll('.fade-up'));
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+      els.forEach((el) => el.classList.add('visible'));
+      return;
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             entry.target.classList.add('visible');
+            observer.unobserve(entry.target);
           }
         });
       },
-      { threshold: 0.1 }
+      { threshold: 0.05 }
     );
 
-    document.querySelectorAll('.fade-up').forEach((el) => observer.observe(el));
+    els.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight) {
+        el.classList.add('visible');
+      } else {
+        observer.observe(el);
+      }
+    });
     return () => observer.disconnect();
   }, []);
 
@@ -218,72 +232,72 @@ export default function LandingPage({
   };
 
   return (
-    <div className="font-sans antialiased relative bg-[#fdfcfb] text-[#0f172a] overflow-x-hidden min-h-screen flex flex-col">
+    <div className="landing-light-scope font-sans antialiased relative bg-[#fdfcfb] text-[#0f172a] overflow-x-hidden min-h-screen flex flex-col">
       <div className="dot-pattern" id="bg-pattern"></div>
       <div className="bg-orb orb-1"></div>
       <div className="bg-orb orb-2"></div>
 
       <div className="w-full relative flex flex-col">
         {/* Floating Header */}
-        <header className="relative z-10 w-full px-4 sm:px-8 lg:px-12 pt-6 fade-up flex flex-wrap justify-between items-center gap-3 max-w-7xl mx-auto">
-          <div className="bg-white/90 border border-slate-200 shadow-sm rounded-full h-14 px-5 flex items-center gap-6">
+        <header className="relative z-10 w-full px-4 sm:px-8 lg:px-12 pt-5 flex justify-between items-center gap-3 max-w-7xl mx-auto">
+          <div className="bg-white/90 border border-slate-200 shadow-sm rounded-full h-14 px-4 sm:px-5 flex items-center gap-4 sm:gap-6 min-w-0">
             <button
               type="button"
               onClick={handleBrowse}
-              className="flex items-center gap-2.5 cursor-pointer hover:opacity-90 transition-opacity"
+              className="flex items-center gap-2.5 cursor-pointer hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap"
             >
-              <div className="w-9 h-9 bg-primary rounded-xl flex items-center justify-center text-white shadow-md shadow-primary/20">
+              <div className="w-9 h-9 bg-primary rounded-xl flex items-center justify-center text-white shadow-md shadow-primary/20 shrink-0">
                 <svg className="w-5 h-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21.42 10.922a2 2 0 0 0-.019-3.838L12.83 4.32a2 2 0 0 0-1.66 0L2.6 7.08a2 2 0 0 0 0 3.832l8.57 3.698a2 2 0 0 0 1.66 0z" />
                   <path d="M22 10v6" />
                   <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
                 </svg>
               </div>
-              <span className="font-serif font-bold text-xl leading-none uppercase tracking-tighter bg-gradient-to-r from-primary to-amber-500 bg-clip-text text-transparent">
+              <span className="font-serif font-bold text-lg sm:text-xl leading-none uppercase tracking-tighter bg-gradient-to-r from-primary to-amber-500 bg-clip-text text-transparent">
                 EC Match
               </span>
             </button>
 
-            <nav className="hidden md:flex items-center gap-2">
+            <nav className="hidden md:flex items-center gap-2" aria-label="Primary">
               <button
                 type="button"
                 onClick={handleBrowse}
-                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-primary bg-slate-100 rounded-full hover:bg-slate-200 transition-colors"
+                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-primary bg-slate-100 rounded-full hover:bg-slate-200 transition-colors whitespace-nowrap"
               >
                 Browse 1,142+ ECs
               </button>
               <a
                 href="#pricing"
-                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors"
+                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors whitespace-nowrap"
               >
                 Plans
               </a>
               <a
                 href="#wall-of-love"
-                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors"
+                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors whitespace-nowrap"
               >
                 Reviews
               </a>
               <a
                 href="#faqs"
-                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors"
+                className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-600 rounded-full hover:bg-slate-100 transition-colors whitespace-nowrap"
               >
                 FAQs
               </a>
             </nav>
           </div>
 
-          <div className="bg-white/90 border border-slate-200 shadow-sm rounded-full h-14 px-3 flex items-center gap-2">
+          <div className="bg-white/90 border border-slate-200 shadow-sm rounded-full h-14 px-2.5 sm:px-3 flex items-center gap-2 shrink-0">
             <a
               href="#waitlist-section"
-              className="hidden sm:flex rounded-full bg-slate-100 text-slate-800 hover:bg-slate-200 px-4 h-9 items-center justify-center uppercase text-xs font-bold tracking-wider transition"
+              className="hidden sm:flex rounded-full bg-slate-100 text-slate-800 hover:bg-slate-200 px-4 h-9 items-center justify-center uppercase text-xs font-bold tracking-wider transition whitespace-nowrap"
             >
               Waitlist
             </a>
             <button
               type="button"
               onClick={() => setShowDevPasswordPrompt(true)}
-              className="rounded-full bg-primary text-white hover:bg-primary/90 px-5 h-9 uppercase text-xs font-bold tracking-wider shadow-md shadow-primary/20 transition"
+              className="rounded-full bg-primary text-white hover:bg-primary/90 px-4 sm:px-5 h-9 uppercase text-xs font-bold tracking-wider shadow-md shadow-primary/20 transition whitespace-nowrap cursor-pointer"
             >
               Dev Login
             </button>
@@ -291,8 +305,8 @@ export default function LandingPage({
         </header>
 
         {/* Hero Content */}
-        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-16 text-center max-w-5xl mx-auto w-full">
-          <div className="flex flex-col items-center gap-3 mb-8 fade-up stagger-1">
+        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-10 sm:py-14 text-center max-w-5xl mx-auto w-full">
+          <div className="flex flex-col items-center gap-3 mb-6">
             <div className="bg-amber-400 text-amber-950 px-5 py-2 rounded-full flex items-center gap-2 shadow-md border border-amber-500/20">
               <span className="text-xs font-bold uppercase tracking-wider leading-none">
                 1,142+ Curated Student Extracurriculars
@@ -300,40 +314,40 @@ export default function LandingPage({
             </div>
           </div>
 
-          <div className="mb-6 relative fade-up stagger-2">
-            <h1 className="text-[2.6rem] sm:text-[4rem] md:text-[5rem] leading-[1.06] font-serif font-medium tracking-tight text-primary max-w-4xl mx-auto">
+          <div className="mb-5 relative">
+            <h1 className="text-[2.4rem] sm:text-[3.7rem] md:text-[4.5rem] leading-[1.06] font-serif font-medium tracking-tight text-primary max-w-4xl mx-auto">
               Premium Advisory for Extracurriculars,
               <br />
               <span className="text-primary/80 italic font-normal">All in One Place.</span>
             </h1>
           </div>
 
-          <p className="text-base sm:text-xl text-slate-600 max-w-2xl mx-auto font-medium leading-relaxed mb-8 fade-up stagger-3">
+          <p className="text-base sm:text-xl text-slate-600 max-w-2xl mx-auto font-medium leading-relaxed mb-7">
             Explore verified internships, summer programs, competitions, and research experiences—complete with student star reviews and your personal progress board.
           </p>
 
           {/* Primary Action Buttons */}
-          <div className="flex flex-col sm:flex-row items-center gap-4 w-full justify-center mb-12 fade-up stagger-3">
+          <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4 w-full justify-center mb-10">
             <button
               type="button"
               onClick={handleBrowse}
-              className="rounded-full bg-primary hover:bg-primary/90 text-white px-8 h-14 text-sm font-bold uppercase tracking-wider w-full sm:w-auto shadow-xl shadow-primary/20 transition transform hover:scale-105 active:scale-95"
+              className="rounded-full bg-primary hover:bg-primary/90 text-white px-8 h-13 sm:h-14 text-sm font-bold uppercase tracking-wider w-full sm:w-auto shadow-xl shadow-primary/20 transition transform hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               Browse 1,142+ Opportunities →
             </button>
             <button
               type="button"
               onClick={isSignedIn ? () => onStartTrial?.() : handleSignInClick}
-              className="rounded-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-8 h-14 text-sm font-bold uppercase tracking-wider w-full sm:w-auto shadow-sm transition transform hover:scale-105 active:scale-95"
+              className="rounded-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-8 h-13 sm:h-14 text-sm font-bold uppercase tracking-wider w-full sm:w-auto shadow-sm transition transform hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               {isSignedIn ? 'Go to Dashboard' : 'Sign In with Google'}
             </button>
           </div>
 
-          {/* Waitlist & Live Countdown Container */}
+          {/* Waitlist & Live Countdown Container (always visible — never gated behind opacity:0) */}
           <div
             id="waitlist-section"
-            className="mb-12 w-full max-w-2xl mx-auto bg-gradient-to-br from-white/95 via-white/95 to-amber-50/40 rounded-3xl border border-amber-200/40 p-8 md:p-10 shadow-xl shadow-amber-500/10 fade-up stagger-3 relative overflow-hidden"
+            className="mb-8 w-full max-w-2xl mx-auto bg-gradient-to-br from-white/95 via-white/95 to-amber-50/40 rounded-3xl border border-amber-200/40 p-6 sm:p-8 md:p-10 shadow-xl shadow-amber-500/10 relative overflow-hidden"
           >
             <div className="text-center mb-6 relative z-10">
               <span className="text-amber-600 font-bold uppercase tracking-widest text-[10px] block mb-2">
@@ -371,12 +385,18 @@ export default function LandingPage({
             )}
 
             <form className="flex flex-col sm:flex-row gap-3 relative z-10" onSubmit={handleWaitlistSubmit}>
+              <label htmlFor="waitlist-email" className="sr-only">
+                Email address
+              </label>
               <input
+                id="waitlist-email"
+                name="email"
+                autoComplete="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 type="email"
                 placeholder="Enter your email address"
-                className="flex-1 w-full px-5 h-12 rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 text-sm transition font-medium bg-white"
+                className="flex-1 w-full px-5 h-12 rounded-xl border border-slate-200 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 text-sm transition font-medium bg-white text-slate-900 placeholder:text-slate-400"
                 required
               />
               <button
@@ -558,16 +578,16 @@ export default function LandingPage({
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <span>© {new Date().getFullYear()} EC Match. All rights reserved.</span>
           <div className="flex flex-wrap items-center gap-5 font-medium">
-            <button type="button" onClick={() => onNavigateLegal?.('about')} className="hover:text-primary">
+            <button type="button" onClick={() => onNavigateLegal?.('about')} className="hover:text-primary cursor-pointer">
               About
             </button>
-            <button type="button" onClick={() => onNavigateLegal?.('privacy')} className="hover:text-primary">
+            <button type="button" onClick={() => onNavigateLegal?.('privacy')} className="hover:text-primary cursor-pointer">
               Privacy Policy
             </button>
-            <button type="button" onClick={() => onNavigateLegal?.('terms')} className="hover:text-primary">
+            <button type="button" onClick={() => onNavigateLegal?.('terms')} className="hover:text-primary cursor-pointer">
               Terms of Service
             </button>
-            <button type="button" onClick={() => onNavigateLegal?.('contact')} className="hover:text-primary">
+            <button type="button" onClick={() => onNavigateLegal?.('contact')} className="hover:text-primary cursor-pointer">
               Contact
             </button>
           </div>

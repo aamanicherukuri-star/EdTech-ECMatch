@@ -56,14 +56,20 @@ function buildRationale(opp: Opportunity, matchedKeywords: string[], profile: Pa
   return `${parts.join(' ')} (${meta.join(' · ')}).`;
 }
 
+export interface CuratedResult {
+  items: Opportunity[];
+  matchedQueryCount: number;
+}
+
 /**
  * Matches and ranks opportunities from the real 1,142+ EC catalog using the
- * user's query and academic/holistic profile.
+ * user's query and academic/holistic profile, also returning how many items
+ * actually matched the user's query keywords.
  */
-export async function curateOpportunities(
+export async function curateOpportunitiesWithMeta(
   profile: Partial<UserProfile>,
   customQuery?: string
-): Promise<Opportunity[]> {
+): Promise<CuratedResult> {
   const catalog = await loadCatalogWithLiveOverlay();
 
   const queryTokens = tokenize(customQuery);
@@ -132,10 +138,27 @@ export async function curateOpportunities(
   scored.sort((a, b) => b.score - a.score);
 
   const positiveMatches = scored.filter((item) => item.score > (queryTokens.length > 0 ? 3 : 0));
+  const matchedQueryCount =
+    queryTokens.length > 0 ? scored.filter((item) => item.matchedKeywords.length > 0).length : positiveMatches.length;
   const topSlice = (positiveMatches.length >= 6 ? positiveMatches : scored).slice(0, 19);
 
-  return topSlice.map(({ opp, matchedKeywords }) => ({
-    ...opp,
-    rationale: buildRationale(opp, matchedKeywords, profile),
-  }));
+  return {
+    items: topSlice.map(({ opp, matchedKeywords }) => ({
+      ...opp,
+      rationale: buildRationale(opp, matchedKeywords, profile),
+    })),
+    matchedQueryCount,
+  };
+}
+
+/**
+ * Matches and ranks opportunities from the real 1,142+ EC catalog using the
+ * user's query and academic/holistic profile.
+ */
+export async function curateOpportunities(
+  profile: Partial<UserProfile>,
+  customQuery?: string
+): Promise<Opportunity[]> {
+  const { items } = await curateOpportunitiesWithMeta(profile, customQuery);
+  return items;
 }

@@ -29,6 +29,13 @@ function renderStars(rating: number) {
   return stars;
 }
 
+const SORT_LABELS: Record<SortBy, string> = {
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  'rating-high': 'Highest rated',
+  'rating-low': 'Lowest rated',
+};
+
 export function ReviewList({ reviews, viewerUid, onEditMyReview }: ReviewListProps) {
   const [sortBy, setSortBy] = useState<SortBy>('newest');
   const [starFilter, setStarFilter] = useState<StarFilter>('all');
@@ -67,15 +74,17 @@ export function ReviewList({ reviews, viewerUid, onEditMyReview }: ReviewListPro
         <div className="flex items-center gap-2">
           <Filter className="w-4 h-4 text-muted-foreground" />
           <Select
-            value={starFilter === 'all' ? 'All stars' : String(starFilter)}
-            onValueChange={(v) => setStarFilter(v === 'All stars' ? 'all' : (Number(v) as StarFilter))}
+            value={starFilter === 'all' ? 'all' : String(starFilter)}
+            onValueChange={(v) => setStarFilter(!v || v === 'all' ? 'all' : (Number(v) as StarFilter))}
           >
-            <SelectTrigger className="w-36">
-              <SelectValue placeholder="Filter" />
+            <SelectTrigger aria-label="Filter reviews by stars" className="w-36">
+              <SelectValue placeholder="All stars">
+                {starFilter === 'all' ? 'All stars' : starFilter === 5 ? '5 stars' : `${starFilter}+ stars`}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {STAR_OPTIONS.map((s) => (
-                <SelectItem key={s} value={s === 'all' ? 'All stars' : String(s)}>
+                <SelectItem key={s} value={s === 'all' ? 'all' : String(s)}>
                   {s === 'all' ? 'All stars' : s === 5 ? '5 stars' : `${s}+ stars`}
                 </SelectItem>
               ))}
@@ -85,9 +94,11 @@ export function ReviewList({ reviews, viewerUid, onEditMyReview }: ReviewListPro
 
         <div className="flex items-center gap-2 sm:ml-auto">
           <ArrowUpDown className="w-4 h-4 text-muted-foreground" />
-          <Select value={sortBy} onValueChange={(v) => setSortBy(v as SortBy)}>
-            <SelectTrigger className="w-36">
-              <SelectValue placeholder="Sort" />
+          <Select value={sortBy} onValueChange={(v) => setSortBy((v as SortBy) || 'newest')}>
+            <SelectTrigger aria-label="Sort reviews" className="w-40">
+              <SelectValue placeholder="Sort">
+                {SORT_LABELS[sortBy] ?? 'Newest first'}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="newest">Newest first</SelectItem>
