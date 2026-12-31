@@ -1,4 +1,4 @@
-import { Star, StarHalf, Activity, BarChart3, TrendingUp, Clock, GraduationCap, ShieldCheck } from 'lucide-react';
+import { Star, StarHalf, Activity, BarChart3, ShieldCheck } from 'lucide-react';
 import { RatingBreakdown, REVIEW_METRIC_LABELS, REVIEW_METRICS } from '../../types';
 
 interface RatingSummaryProps {
@@ -103,16 +103,6 @@ export function RatingSummary({ overallRating, reviewCount, ratingBreakdown, ave
                 const value = averages[metric] ?? 0;
                 const percentage = Math.round((value / 5) * 100);
                 const label = REVIEW_METRIC_LABELS[metric];
-                const Icon =
-                  metric === 'overallExperience'
-                    ? GraduationCap
-                    : metric === 'competitivenessPrestige'
-                      ? TrendingUp
-                      : metric === 'timeCommitment'
-                        ? Clock
-                        : metric === 'mentorshipSupport'
-                          ? ShieldCheck
-                          : BarChart3;
                 return (
                   <div key={metric} className="flex flex-col gap-1.5">
                     <div className="flex justify-between text-xs">

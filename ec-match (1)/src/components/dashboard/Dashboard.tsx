@@ -21,8 +21,9 @@ import {
   Send,
   Trophy,
   Sparkles,
+  AlertCircle,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { OpportunityDetails } from '../opportunities/OpportunityDetails';
 import { getSafeExternalUrl, openSafeExternalUrl } from '../../lib/opportunityUtils';
 import { AdSlot } from '../ads/AdSlot';
@@ -46,9 +47,11 @@ export function Dashboard({
 }: DashboardProps) {
   const [selectedOpp, setSelectedOpp] = useState<UserOpportunity | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [hoursInput, setHoursInput] = useState<string>('0');
   const [notesInput, setNotesInput] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const updateStatus = async (
     oppId: string,
@@ -58,37 +61,60 @@ export function Dashboard({
     const currentIndex = COLUMNS.indexOf(currentStatus);
     const nextIndex = direction === 'next' ? currentIndex + 1 : currentIndex - 1;
     if (nextIndex < 0 || nextIndex >= COLUMNS.length) return;
-    await onUpdateOpportunity(oppId, { status: COLUMNS[nextIndex] });
+    setActionError(null);
+    try {
+      await onUpdateOpportunity(oppId, { status: COLUMNS[nextIndex] });
+    } catch (error) {
+      console.error('Failed to update status:', error);
+      setActionError('Could not move this item. Please check your connection and try again.');
+    }
   };
 
   const updateRanking = async (oppId: string, newRanking: UserRanking) => {
-    await onUpdateOpportunity(oppId, { ranking: newRanking });
+    setActionError(null);
+    try {
+      await onUpdateOpportunity(oppId, { ranking: newRanking });
+    } catch (error) {
+      console.error('Failed to update ranking:', error);
+      setActionError('Could not update priority ranking. Please try again.');
+    }
   };
 
   const startEditing = (opp: UserOpportunity) => {
     setEditingId(opp.id);
+    setConfirmDeleteId(null);
     setHoursInput(String(opp.hoursLogged ?? 0));
     setNotesInput(opp.impactSummary || opp.notes || '');
   };
 
   const saveEdit = async (oppId: string) => {
     setSavingEdit(true);
+    setActionError(null);
     try {
-      const parsedHours = Math.max(0, Number(hoursInput) || 0);
+      const parsedHours = Math.min(5000, Math.max(0, Number(hoursInput) || 0));
       await onUpdateOpportunity(oppId, {
         hoursLogged: parsedHours,
         impactSummary: notesInput.trim(),
         notes: notesInput.trim(),
       });
       setEditingId(null);
+    } catch (error) {
+      console.error('Failed to save opportunity edits:', error);
+      setActionError('Could not save your edits. Please try again.');
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleDelete = async (opp: UserOpportunity) => {
-    if (!window.confirm(`Remove "${opp.title}" from your dashboard?`)) return;
-    await onRemoveOpportunity(opp.id);
+    setActionError(null);
+    try {
+      await onRemoveOpportunity(opp.id);
+      setConfirmDeleteId(null);
+    } catch (error) {
+      console.error('Failed to remove opportunity:', error);
+      setActionError('Could not remove this item right now. Please try again.');
+    }
   };
 
   const generatePortfolio = () => {
@@ -171,6 +197,24 @@ export function Dashboard({
       </div>
 
       {/* Stats Summary */}
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive flex items-center gap-2.5"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span className="flex-1">{actionError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setActionError(null)}
+            className="p-1 rounded hover:bg-destructive/10"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl bg-card border border-border/60 flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
@@ -290,10 +334,11 @@ export function Dashboard({
                         {isEditing ? (
                           <div className="space-y-2 pt-2 border-t border-border/60">
                             <div className="flex items-center gap-2">
-                              <label className="text-[11px] text-muted-foreground whitespace-nowrap">
+                              <label htmlFor={`hours-${opp.id}`} className="text-[11px] text-muted-foreground whitespace-nowrap">
                                 Hours:
                               </label>
                               <Input
+                                id={`hours-${opp.id}`}
                                 type="number"
                                 min={0}
                                 max={5000}
@@ -303,6 +348,7 @@ export function Dashboard({
                               />
                             </div>
                             <Textarea
+                              aria-label={`Notes for ${opp.title}`}
                               value={notesInput}
                               onChange={(e) => setNotesInput(e.target.value)}
                               placeholder="Notes, deadline, or impact summary..."
@@ -389,14 +435,33 @@ export function Dashboard({
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${opp.title}`}
-                                  onClick={() => handleDelete(opp)}
-                                  className="p-1 text-muted-foreground hover:text-destructive rounded"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {confirmDeleteId === opp.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDelete(opp)}
+                                      className="px-2 py-0.5 text-[10px] font-semibold rounded bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                    >
+                                      Remove
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${opp.title}`}
+                                    onClick={() => setConfirmDeleteId(opp.id)}
+                                    className="p-1 text-muted-foreground hover:text-destructive rounded"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </>
@@ -423,15 +488,13 @@ export function Dashboard({
         className="mt-4"
       />
 
-      <AnimatePresence>
-        {selectedOpp && (
-          <OpportunityDetails
-            opportunity={selectedOpp}
-            onClose={() => setSelectedOpp(null)}
-            isSaved={true}
-          />
-        )}
-      </AnimatePresence>
+      {selectedOpp && (
+        <OpportunityDetails
+          opportunity={selectedOpp}
+          onClose={() => setSelectedOpp(null)}
+          isSaved={true}
+        />
+      )}
     </div>
   );
 }
