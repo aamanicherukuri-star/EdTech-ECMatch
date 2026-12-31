@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { Component, ErrorInfo, ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
@@ -35,8 +35,9 @@ export class ErrorBoundary extends Component<Props, State> {
             {this.state.error?.toString()}
           </div>
           <button
+            type="button"
             onClick={() => window.location.reload()}
-            className="mt-8 px-8 py-3 bg-primary text-primary-foreground rounded-full font-medium"
+            className="mt-8 px-8 py-3 bg-primary text-primary-foreground rounded-full font-medium cursor-pointer"
           >
             Refresh Page
           </button>

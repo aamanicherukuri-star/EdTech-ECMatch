@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import { OpportunityDetails } from './OpportunityDetails';
-import { AnimatePresence } from 'motion/react';
 import {
   getSafeExternalUrl,
   normalizeOpportunity,
@@ -81,9 +80,19 @@ export default function OpportunityCard({
   return (
     <>
       <Card
-        className={`group relative overflow-hidden transition-all duration-300 cursor-pointer h-full flex flex-col justify-between border border-border/60 shadow-sm hover:shadow-md hover:border-primary/40 ${isFeatured ? 'rounded-[32px] border-primary/30 shadow-xl bg-primary/5' : 'rounded-[28px] bg-card'
+        role="button"
+        tabIndex={0}
+        aria-label={`View details for ${opp.title}`}
+        className={`group relative overflow-hidden transition-all duration-300 cursor-pointer h-full flex flex-col justify-between border border-border/60 shadow-sm hover:shadow-md hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isFeatured ? 'rounded-[32px] border-primary/30 shadow-xl bg-primary/5' : 'rounded-[28px] bg-card'
           }`}
         onClick={() => setShowDetails(true)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setShowDetails(true);
+          }
+        }}
       >
         <div>
           <CardHeader className="p-6 pb-3 space-y-3">
@@ -127,9 +136,11 @@ export default function OpportunityCard({
           </CardHeader>
 
           <CardContent className="px-6 py-3 space-y-4">
-            <p className="p-3.5 bg-muted/50 rounded-2xl border border-border/40 text-sm text-muted-foreground leading-relaxed line-clamp-3">
-              {opp.description}
-            </p>
+            <div className="p-3.5 bg-muted/50 rounded-2xl border border-border/40">
+              <p className="text-sm text-muted-foreground leading-relaxed line-clamp-3">
+                {opp.description}
+              </p>
+            </div>
 
             <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px] font-medium text-muted-foreground">
               <div className="flex items-center gap-1.5 truncate">
@@ -155,6 +166,7 @@ export default function OpportunityCard({
         <CardFooter className="p-6 pt-3 flex flex-col gap-2 border-t-0 bg-transparent">
           <div className="w-full flex gap-2.5">
             <Button
+              type="button"
               onClick={handleSave}
               disabled={saving || saved}
               className={`flex-1 rounded-full h-10 text-xs sm:text-sm transition-all ${saved
@@ -172,9 +184,10 @@ export default function OpportunityCard({
               {saved ? 'Saved' : 'Add to Dashboard'}
             </Button>
             <Button
+              type="button"
               variant="outline"
               size="icon"
-              aria-label="Open official website"
+              aria-label={`Open official website for ${opp.title}`}
               disabled={!safeUrl}
               className="rounded-full w-10 h-10 border-border/60 text-foreground shrink-0"
               onClick={(e) => {
@@ -191,24 +204,22 @@ export default function OpportunityCard({
         </CardFooter>
       </Card>
 
-      <AnimatePresence>
-        {showDetails && (
-          <OpportunityDetails
-            opportunity={opp}
-            onClose={() => setShowDetails(false)}
-            isSaved={saved}
-            onSave={
-              onSave
-                ? async (targetOpp) => {
-                    await onSave(targetOpp);
-                    setOptimisticSaved(true);
-                  }
-                : undefined
-            }
-            onRequireAuth={onRequireAuth}
-          />
-        )}
-      </AnimatePresence>
+      {showDetails && (
+        <OpportunityDetails
+          opportunity={opp}
+          onClose={() => setShowDetails(false)}
+          isSaved={saved}
+          onSave={
+            onSave
+              ? async (targetOpp) => {
+                  await onSave(targetOpp);
+                  setOptimisticSaved(true);
+                }
+              : undefined
+          }
+          onRequireAuth={onRequireAuth}
+        />
+      )}
     </>
   );
 }

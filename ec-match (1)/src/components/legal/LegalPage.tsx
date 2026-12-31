@@ -88,9 +88,9 @@ export function LegalPage({ page, onBack, onBrowse }: LegalPageProps) {
           </section>
 
           <section className="space-y-2 text-sm text-muted-foreground leading-relaxed">
-            <h2 className="text-lg font-serif font-medium text-foreground">3. Data Security & Deletion</h2>
+            <h2 className="text-lg font-serif font-medium text-foreground">3. Student Privacy, Security &amp; Deletion</h2>
             <p>
-              We do not sell your personal email or academic profile to third parties. Public student reviews display your chosen display name, rating, and testimonial. You may delete your own reviews at any time from the opportunity details panel or request full account deletion via our Contact page.
+              EC Match is designed for high school students (ages 13+) and does not knowingly collect personal information from children under 13. We do not sell your personal email or academic profile to third parties. Public student reviews display your chosen display name, rating, and testimonial. You may delete your own reviews at any time from the opportunity details panel or request full account deletion via our Contact page.
             </p>
           </section>
         </article>

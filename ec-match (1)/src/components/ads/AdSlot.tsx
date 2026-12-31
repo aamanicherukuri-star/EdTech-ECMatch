@@ -71,11 +71,11 @@ export function AdSlot({
         <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
           {label} · Google AdSense Placement
         </span>
-        <span className="text-xs text-muted-foreground/80 mt-1">
-          {clientId && resolvedSlot
-            ? 'Live ads paused on localhost'
-            : 'Configure VITE_ADSENSE_CLIENT_ID and slot ID to activate live ads'}
-        </span>
+        {clientId && resolvedSlot && (
+          <span className="text-xs text-muted-foreground/80 mt-1">
+            Live ads paused on localhost
+          </span>
+        )}
       </div>
     );
   }

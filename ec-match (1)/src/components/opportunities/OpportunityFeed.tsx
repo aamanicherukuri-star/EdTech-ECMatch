@@ -24,6 +24,31 @@ interface OpportunityFeedProps {
 
 type SortOption = 'featured' | 'rating' | 'reviews' | 'az';
 
+const SORT_LABELS: Record<SortOption, string> = {
+  featured: 'Recommended',
+  rating: 'Highest Rated',
+  reviews: 'Most Reviewed',
+  az: 'Title (A–Z)',
+};
+
+const COST_LABELS: Record<string, string> = {
+  all: 'All Costs',
+  free: 'Free',
+  paid: 'Paid',
+};
+
+const FORMAT_LABELS: Record<string, string> = {
+  all: 'All Formats',
+  'In-person': 'In-person',
+  Online: 'Online / Remote',
+  Hybrid: 'Hybrid',
+};
+
+const ELIGIBILITY_LABELS: Record<string, string> = {
+  all: 'All Students',
+  international: 'International Open',
+};
+
 export function OpportunityFeed({
   profile,
   savedIds,
@@ -182,128 +207,139 @@ export function OpportunityFeed({
       </div>
 
       {/* Search & Filter Controls */}
-      <div className="p-4 sm:p-5 rounded-3xl bg-card border border-border/70 shadow-sm space-y-4">
-        <div className="flex flex-col lg:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setVisibleCount(24);
-              }}
-              placeholder="Search by program name, university, subject, state, or keyword..."
-              className="pl-11 h-11 rounded-2xl bg-background"
-            />
-          </div>
+      <div className="p-4 sm:p-5 rounded-3xl bg-card border border-border/70 shadow-sm space-y-3.5">
+        <div className="relative w-full">
+          <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
+          <Input
+            aria-label="Search opportunities"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setVisibleCount(24);
+            }}
+            placeholder="Search by program name, university, subject, state, or keyword..."
+            className="pl-11 h-11 rounded-2xl bg-background"
+          />
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={subjectFilter}
-              onValueChange={(v) => {
-                setSubjectFilter(v || 'all');
-                setVisibleCount(24);
-              }}
-            >
-              <SelectTrigger className="w-[150px] h-11 rounded-2xl">
-                <SelectValue placeholder="Subject" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Subjects</SelectItem>
-                {subjectOptions.map((subj) => (
-                  <SelectItem key={subj} value={subj}>
-                    {subj}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          <Select
+            value={subjectFilter}
+            onValueChange={(v) => {
+              setSubjectFilter(v || 'all');
+              setVisibleCount(24);
+            }}
+          >
+            <SelectTrigger aria-label="Filter by subject" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="All Subjects">
+                {subjectFilter === 'all' ? 'All Subjects' : subjectFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Subjects</SelectItem>
+              {subjectOptions.map((subj) => (
+                <SelectItem key={subj} value={subj}>
+                  {subj}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-            <Select
-              value={typeFilter}
-              onValueChange={(v) => {
-                setTypeFilter(v || 'all');
-                setVisibleCount(24);
-              }}
-            >
-              <SelectTrigger className="w-[135px] h-11 rounded-2xl">
-                <SelectValue placeholder="Type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
-                {typeOptions.map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <Select
+            value={typeFilter}
+            onValueChange={(v) => {
+              setTypeFilter(v || 'all');
+              setVisibleCount(24);
+            }}
+          >
+            <SelectTrigger aria-label="Filter by type" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="All Types">
+                {typeFilter === 'all' ? 'All Types' : typeFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Types</SelectItem>
+              {typeOptions.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-            <Select
-              value={costFilter}
-              onValueChange={(v) => {
-                setCostFilter(v || 'all');
-                setVisibleCount(24);
-              }}
-            >
-              <SelectTrigger className="w-[115px] h-11 rounded-2xl">
-                <SelectValue placeholder="Cost" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Costs</SelectItem>
-                <SelectItem value="free">Free</SelectItem>
-                <SelectItem value="paid">Paid</SelectItem>
-              </SelectContent>
-            </Select>
+          <Select
+            value={costFilter}
+            onValueChange={(v) => {
+              setCostFilter(v || 'all');
+              setVisibleCount(24);
+            }}
+          >
+            <SelectTrigger aria-label="Filter by cost" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="All Costs">
+                {COST_LABELS[costFilter] ?? 'All Costs'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Costs</SelectItem>
+              <SelectItem value="free">Free</SelectItem>
+              <SelectItem value="paid">Paid</SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select
-              value={formatFilter}
-              onValueChange={(v) => {
-                setFormatFilter(v || 'all');
-                setVisibleCount(24);
-              }}
-            >
-              <SelectTrigger className="w-[130px] h-11 rounded-2xl">
-                <SelectValue placeholder="Format" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Formats</SelectItem>
-                <SelectItem value="In-person">In-person</SelectItem>
-                <SelectItem value="Online">Online / Remote</SelectItem>
-                <SelectItem value="Hybrid">Hybrid</SelectItem>
-              </SelectContent>
-            </Select>
+          <Select
+            value={formatFilter}
+            onValueChange={(v) => {
+              setFormatFilter(v || 'all');
+              setVisibleCount(24);
+            }}
+          >
+            <SelectTrigger aria-label="Filter by format" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="All Formats">
+                {FORMAT_LABELS[formatFilter] ?? 'All Formats'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Formats</SelectItem>
+              <SelectItem value="In-person">In-person</SelectItem>
+              <SelectItem value="Online">Online / Remote</SelectItem>
+              <SelectItem value="Hybrid">Hybrid</SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select
-              value={internationalFilter}
-              onValueChange={(v) => {
-                setInternationalFilter(v || 'all');
-                setVisibleCount(24);
-              }}
-            >
-              <SelectTrigger className="w-[145px] h-11 rounded-2xl">
-                <SelectValue placeholder="Eligibility" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Students</SelectItem>
-                <SelectItem value="international">International Open</SelectItem>
-              </SelectContent>
-            </Select>
+          <Select
+            value={internationalFilter}
+            onValueChange={(v) => {
+              setInternationalFilter(v || 'all');
+              setVisibleCount(24);
+            }}
+          >
+            <SelectTrigger aria-label="Filter by eligibility" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="All Students">
+                {ELIGIBILITY_LABELS[internationalFilter] ?? 'All Students'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Students</SelectItem>
+              <SelectItem value="international">International Open</SelectItem>
+            </SelectContent>
+          </Select>
 
-            <Select
-              value={sortBy}
-              onValueChange={(v) => setSortBy((v as SortOption) || 'featured')}
-            >
-              <SelectTrigger className="w-[145px] h-11 rounded-2xl">
-                <SelectValue placeholder="Sort" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="featured">Recommended</SelectItem>
-                <SelectItem value="rating">Highest Rated</SelectItem>
-                <SelectItem value="reviews">Most Reviewed</SelectItem>
-                <SelectItem value="az">Title (A–Z)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <Select
+            value={sortBy}
+            onValueChange={(v) => setSortBy((v as SortOption) || 'featured')}
+          >
+            <SelectTrigger aria-label="Sort opportunities" className="w-full h-10 rounded-xl">
+              <SelectValue placeholder="Recommended">
+                {SORT_LABELS[sortBy] ?? 'Recommended'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="featured">Recommended</SelectItem>
+              <SelectItem value="rating">Highest Rated</SelectItem>
+              <SelectItem value="reviews">Most Reviewed</SelectItem>
+              <SelectItem value="az">Title (A–Z)</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1">

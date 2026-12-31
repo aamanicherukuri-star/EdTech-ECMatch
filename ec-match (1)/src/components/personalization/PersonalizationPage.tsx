@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { UserProfile, Opportunity } from '../../types';
-import { curateOpportunities } from '../../services/geminiService';
+import { curateOpportunitiesWithMeta } from '../../services/geminiService';
+import { auth } from '../../lib/firebase';
 import OpportunityCard from '../opportunities/OpportunityCard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,9 +57,13 @@ export function PersonalizationPage({
   onSaveOpportunity,
   onRequireAuth,
 }: PersonalizationPageProps) {
+  const storageScope = profile?.uid || auth.currentUser?.uid || 'guest';
+  const sessionsKey = `chat_sessions_${storageScope}`;
+  const currentSessionKey = `current_session_id_${storageScope}`;
+
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     try {
-      const saved = localStorage.getItem('chat_sessions');
+      const saved = localStorage.getItem(sessionsKey);
       const parsed = saved ? JSON.parse(saved) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
@@ -69,8 +74,7 @@ export function PersonalizationPage({
 
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(() => {
     try {
-      const saved = localStorage.getItem('current_session_id');
-      return saved || null;
+      return localStorage.getItem(currentSessionKey) || null;
     } catch {
       return null;
     }
@@ -84,25 +88,45 @@ export function PersonalizationPage({
   const [tempName, setTempName] = useState('');
   const chatEndRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(sessionsKey);
+      const parsed = saved ? JSON.parse(saved) : [];
+      setSessions(Array.isArray(parsed) ? parsed : []);
+      setCurrentSessionId(localStorage.getItem(currentSessionKey) || null);
+      setResults([]);
+    } catch {
+      setSessions([]);
+      setCurrentSessionId(null);
+      setResults([]);
+    }
+  }, [sessionsKey, currentSessionKey]);
+
   const currentSession =
     sessions.find((s) => s.id === currentSessionId) || (sessions.length > 0 ? sessions[0] : null);
 
   useEffect(() => {
-    if (sessions.length > 0) {
-      localStorage.setItem('chat_sessions', JSON.stringify(sessions));
+    try {
+      localStorage.setItem(sessionsKey, JSON.stringify(sessions));
+    } catch {
+      // Ignore storage quota or private browsing errors
     }
-  }, [sessions]);
+  }, [sessions, sessionsKey]);
 
   useEffect(() => {
-    if (currentSessionId) {
-      localStorage.setItem('current_session_id', currentSessionId);
+    try {
+      if (currentSessionId) {
+        localStorage.setItem(currentSessionKey, currentSessionId);
+      } else {
+        localStorage.removeItem(currentSessionKey);
+      }
+    } catch {
+      // Ignore storage quota or private browsing errors
     }
-  }, [currentSessionId]);
+  }, [currentSessionId, currentSessionKey]);
 
   useEffect(() => {
-    if (chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
+    chatEndRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [currentSession?.messages, loading]);
 
   const createNewChat = () => {
@@ -113,7 +137,7 @@ export function PersonalizationPage({
       messages: [
         {
           role: 'ai',
-          text: "Welcome to your Personalization Space! I'm your AI advisor. Tell me what you're looking for—such as a subject, location, cost, or career goal.",
+          text: "Welcome to your Personalization Space! Tell me what you're looking for—such as a subject, location, cost, or career goal—and I'll rank matches from our 1,142+ opportunity catalog.",
         },
       ],
       createdAt: Date.now(),
@@ -124,11 +148,15 @@ export function PersonalizationPage({
     setShowSidebar(false);
   };
 
-  const deleteSession = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const deleteSession = (id: string, e?: { stopPropagation?: () => void }) => {
+    e?.stopPropagation?.();
     const newSessions = sessions.filter((s) => s.id !== id);
     setSessions(newSessions);
-    localStorage.setItem('chat_sessions', JSON.stringify(newSessions));
+    try {
+      localStorage.setItem(sessionsKey, JSON.stringify(newSessions));
+    } catch {
+      // Ignore storage errors
+    }
     if (currentSessionId === id) {
       setCurrentSessionId(newSessions.length > 0 ? newSessions[0].id : null);
       if (newSessions.length === 0) setResults([]);
@@ -183,10 +211,18 @@ export function PersonalizationPage({
     setLoading(true);
 
     try {
-      const curated = await curateOpportunities(profile || ({} as UserProfile), userMsg);
+      const { items: curated, matchedQueryCount } = await curateOpportunitiesWithMeta(
+        profile || ({} as UserProfile),
+        userMsg
+      );
+      const aiText =
+        matchedQueryCount > 0
+          ? `Found ${matchedQueryCount.toLocaleString()} keyword match${matchedQueryCount === 1 ? '' : 'es'} in our catalog and ranked the top ${curated.length} opportunities for you.`
+          : `I didn't find exact keyword matches for "${userMsg.trim()}", so here are ${curated.length} broad recommendations based on your profile and catalog ratings. Try terms like "CS", "biology", "free", or "summer".`;
+
       const aiMsg: Message = {
         role: 'ai',
-        text: `I've analyzed your request and curated ${curated.length} matching opportunities.`,
+        text: aiText,
         results: curated,
       };
 
@@ -204,6 +240,15 @@ export function PersonalizationPage({
       setResults(curated);
     } catch (error) {
       console.error('Personalization error:', error);
+      const errorMsg: Message = {
+        role: 'ai',
+        text: 'Sorry, I could not load the opportunity catalog right now. Please try again in a moment.',
+      };
+      setSessions(
+        sessionsWithUserMsg.map((s) =>
+          s.id === sessionId ? { ...s, messages: [...updatedMessages, errorMsg] } : s
+        )
+      );
     } finally {
       setLoading(false);
     }
@@ -418,6 +463,11 @@ export function PersonalizationPage({
         <div className="flex-1 min-h-0 bg-background/5 overflow-hidden">
           <ScrollArea className="h-full">
             <div className="p-4 sm:p-5 space-y-4">
+              {(!currentSession || currentSession.messages.length === 0) && !loading && (
+                <div className="bg-background border border-border px-4 py-3 rounded-2xl rounded-tl-none text-sm text-foreground leading-relaxed shadow-sm">
+                  Tell me a subject, cost preference, format, or career goal and I&apos;ll rank matches from our 1,142+ opportunity catalog.
+                </div>
+              )}
               {currentSession?.messages.map((msg, i) => (
                 <motion.div
                   key={i}
