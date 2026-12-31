@@ -98,9 +98,6 @@ export default function LandingPage({
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
 
-  const [showDevPasswordPrompt, setShowDevPasswordPrompt] = useState(false);
-  const [devPasswordInput, setDevPasswordInput] = useState('');
-
   const [timeLeft, setTimeLeft] = useState({
     days: '00',
     hours: '00',
@@ -122,17 +119,6 @@ export default function LandingPage({
       onSignIn();
     } else if (onStartTrial) {
       onStartTrial();
-    }
-  };
-
-  const handleDevPasswordSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (devPasswordInput === 'ECMatchDevs2026') {
-      setShowDevPasswordPrompt(false);
-      setDevPasswordInput('');
-      handleSignInClick();
-    } else {
-      alert('Incorrect Developer Passcode!');
     }
   };
 
@@ -296,10 +282,10 @@ export default function LandingPage({
             </a>
             <button
               type="button"
-              onClick={() => setShowDevPasswordPrompt(true)}
+              onClick={isSignedIn ? () => onStartTrial?.() : handleSignInClick}
               className="rounded-full bg-primary text-white hover:bg-primary/90 px-4 sm:px-5 h-9 uppercase text-xs font-bold tracking-wider shadow-md shadow-primary/20 transition whitespace-nowrap cursor-pointer"
             >
-              Dev Login
+              {isSignedIn ? 'Dashboard' : 'Sign In'}
             </button>
           </div>
         </header>
@@ -593,47 +579,6 @@ export default function LandingPage({
           </div>
         </div>
       </footer>
-
-      {/* Developer Passcode Modal */}
-      {showDevPasswordPrompt && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 w-full max-w-sm shadow-xl">
-            <h4 className="text-lg font-bold font-serif text-primary mb-2">Developer Entrance</h4>
-            <p className="text-xs text-slate-500 mb-4 font-medium">
-              Enter your passcode to sign in via Google and access administrative/dev tools.
-            </p>
-            <form onSubmit={handleDevPasswordSubmit} className="flex flex-col gap-3">
-              <input
-                type="password"
-                placeholder="Passcode Entry"
-                value={devPasswordInput}
-                onChange={(e) => setDevPasswordInput(e.target.value)}
-                className="px-4 h-11 text-sm border border-slate-200 rounded-xl bg-slate-50 focus:outline-none focus:border-amber-400 transition"
-                required
-                autoFocus
-              />
-              <div className="flex items-center gap-2 justify-end mt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowDevPasswordPrompt(false);
-                    setDevPasswordInput('');
-                  }}
-                  className="px-4 h-9 text-xs font-bold uppercase tracking-wider text-slate-500 rounded-lg hover:bg-slate-50 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 h-9 text-xs font-bold uppercase tracking-wider text-white bg-primary rounded-lg shadow-md shadow-primary/10 transition hover:bg-primary/90"
-                >
-                  Verify Passcode
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
