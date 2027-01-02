@@ -31,6 +31,10 @@ import * as cheerio from 'cheerio';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
+// Never print raw JSON parse errors or SDK responses containing credentials.
+let stage = 'CSV loading';
+const statusOf = (error) => Number.isInteger(error?.status) ? error.status : 'unknown';
+
 const MODEL = 'openai/gpt-oss-120b';
 const isDryRun = process.argv.includes('--dry-run');
 const isImportCsv = process.argv.includes('--import-csv');
@@ -362,7 +366,7 @@ async function fetchDirectoryText(directory) {
     console.log(`✅ ${directory.name}: ${candidates.length} candidate links found.`);
     return { candidates, pageText };
   } catch (error) {
-    console.error(`❌ Failed to fetch ${directory.name}: ${error.message}`);
+    console.error(`❌ Failed to fetch ${directory.name}: status ${statusOf(error)}`);
     return { candidates: [], pageText: '' };
   }
 }
@@ -445,7 +449,7 @@ If nothing valid is found, return { "opportunities": [] }.
     const text = completion.choices[0]?.message?.content || '';
     return parseJsonObjectArray(text);
   } catch (error) {
-    console.error(`❌ Groq extraction failed for "${contextLabel}": ${error.message}`);
+    console.error(`❌ Groq extraction failed for "${contextLabel}": status ${statusOf(error)}`);
     return [];
   }
 }
@@ -495,7 +499,7 @@ Only include real programs with valid https:// URLs. Return { "opportunities": [
     console.log(`   → ${items.length} opportunities extracted.`);
     return items;
   } catch (error) {
-    console.error(`   ❌ Groq search query failed: ${error.message}`);
+    console.error(`   ❌ Groq search query failed: status ${statusOf(error)}`);
     return [];
   }
 }
@@ -596,11 +600,13 @@ function initFirestore() {
 
   let serviceAccount;
   const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
+  stage = 'parsing FIREBASE_SERVICE_ACCOUNT JSON';
   if (serviceAccountJson) {
     serviceAccount = JSON.parse(serviceAccountJson);
   } else {
     const keyPath = path.resolve(process.cwd(), 'serviceAccountKey.json');
     if (!fs.existsSync(keyPath)) {
+      stage = 'Firebase setup (missing FIREBASE_SERVICE_ACCOUNT or serviceAccountKey.json)';
       throw new Error(
         'No Firebase credentials found. Set FIREBASE_SERVICE_ACCOUNT or add serviceAccountKey.json (gitignored).'
       );
@@ -608,6 +614,7 @@ function initFirestore() {
     serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
   }
 
+  stage = 'validating Firebase service account fields and key';
   initializeApp({
     credential: cert(serviceAccount),
     projectId: serviceAccount.project_id || serviceAccount.projectId,
@@ -619,6 +626,7 @@ async function upsertOpportunities(opportunities, { skipExistingCheck = false } 
   const db = initFirestore();
   const collectionRef = db.collection('extracurriculars');
 
+  stage = 'Firestore read';
   const existingSnap = await collectionRef.select('url', 'title', 'reviewCount').get();
   const existingUrls = new Set();
   const existingTitles = new Set();
@@ -640,6 +648,7 @@ async function upsertOpportunities(opportunities, { skipExistingCheck = false } 
 
   console.log(`🔎 Writing ${toWrite.length} of ${opportunities.length} opportunities to Firestore.`);
 
+  stage = 'Firestore write';
   let committed = 0;
   let batch = db.batch();
   let opsInBatch = 0;
@@ -706,6 +715,7 @@ async function main() {
     console.warn('⚠️  GROQ_API_KEY is not set — skipping Groq LLM extraction/search.');
   }
 
+  stage = 'directory and Groq collection';
   const opportunities = await gatherAllOpportunities(baseline);
   if (opportunities.length === 0) {
     console.log('ℹ️  No novel opportunities gathered. Nothing to upsert.');
@@ -722,6 +732,12 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error('💥 Scraper failed:', error);
+  const codes = new Map([
+    [7, 'PERMISSION_DENIED'], [8, 'RESOURCE_EXHAUSTED'],
+    [14, 'UNAVAILABLE'], [16, 'UNAUTHENTICATED'],
+    ['app/invalid-credential', 'INVALID_CREDENTIAL'],
+  ]);
+  const code = codes.get(error?.code) || (Number.isInteger(error?.code) ? error.code : '');
+  console.error(`Scraper failed during ${stage}${code ? ' (' + code + ')' : ''}.`);
   process.exit(1);
 });
